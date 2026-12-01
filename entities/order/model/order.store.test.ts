@@ -24,7 +24,7 @@ vi.mock('@/shared/api/token', () => ({ getAuthToken: () => mocks.token }));
 vi.mock('@/shared/lib/geolocation', () => ({
   describeGeolocationError: (error: unknown) => ({
     text: String((error as { message?: string })?.message ?? error),
-    canContinue: false,
+    canContinue: (error as { code?: number })?.code !== 1,
   }),
   readDriverPosition: mocks.readDriverPosition,
 }));
@@ -119,6 +119,8 @@ describe('orders store actions', () => {
       isOpenOrderMap: true,
       showOrders: [{ id: 866503 } as any],
       driver_need_gps: true,
+      id_watch: null,
+      type_location: 'none',
       showErrOrder: false,
       textErrOrder: '',
       modalConfirm: true,
@@ -157,12 +159,13 @@ describe('orders store actions', () => {
     resolveAction({ st: true });
     await pending;
 
+    expect(mocks.readDriverPosition).not.toHaveBeenCalled();
     expect(mocks.actionOrder).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 866503,
         type_action: 1,
-        latitude: '53.5',
-        longitude: '49.4',
+        latitude: '',
+        longitude: '',
         point_id: 12,
       })
     );
@@ -199,7 +202,23 @@ describe('orders store actions', () => {
     expect(useOrdersStore.getState().isClick).toBe(false);
   });
 
-  it('does not close the card and skips the request when geolocation is blocked', async () => {
+  it('does not close the card and skips cancel when geolocation is blocked', async () => {
+    mocks.readDriverPosition.mockResolvedValue({
+      latitude: '',
+      longitude: '',
+      blocked: true,
+      message: 'Нет доступа к геолокации.',
+    });
+
+    await useOrdersStore.getState().actionCencelOrder(866503, true);
+
+    expect(mocks.actionOrder).not.toHaveBeenCalled();
+    expect(useOrdersStore.getState().isOpenOrderMap).toBe(true);
+    expect(useOrdersStore.getState().showErrOrder).toBe(true);
+    expect(useOrdersStore.getState().textErrOrder).toContain('Нет доступа к геолокации');
+  });
+
+  it('takes an order without calling geolocation even when GPS is blocked', async () => {
     mocks.readDriverPosition.mockResolvedValue({
       latitude: '',
       longitude: '',
@@ -209,10 +228,16 @@ describe('orders store actions', () => {
 
     await useOrdersStore.getState().actionGetOrder(866503, true);
 
-    expect(mocks.actionOrder).not.toHaveBeenCalled();
-    expect(useOrdersStore.getState().isOpenOrderMap).toBe(true);
-    expect(useOrdersStore.getState().showErrOrder).toBe(true);
-    expect(useOrdersStore.getState().textErrOrder).toContain('Нет доступа к геолокации');
+    expect(mocks.readDriverPosition).not.toHaveBeenCalled();
+    expect(mocks.actionOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 866503,
+        type_action: 1,
+        latitude: '',
+        longitude: '',
+      })
+    );
+    expect(useOrdersStore.getState().showErrOrder).toBe(false);
   });
 
   it('allows finish confirmation offline without calling GPS or the API yet', () => {
@@ -258,7 +283,7 @@ describe('orders store actions', () => {
     }
   });
 
-  it('continues take without coordinates after a GPS timeout', async () => {
+  it('continues cancel without coordinates after a GPS timeout', async () => {
     mocks.readDriverPosition.mockResolvedValue({
       latitude: '',
       longitude: '',
@@ -266,12 +291,12 @@ describe('orders store actions', () => {
       message: null,
     });
 
-    await useOrdersStore.getState().actionGetOrder(866503, true);
+    await useOrdersStore.getState().actionCencelOrder(866503, true);
 
     expect(mocks.actionOrder).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 866503,
-        type_action: 1,
+        type_action: 2,
         latitude: '',
         longitude: '',
       })
@@ -330,16 +355,55 @@ describe('orders store actions', () => {
 
   it('skips GPS when the driver does not need it', async () => {
     useOrdersStore.setState({ driver_need_gps: false });
+    await useOrdersStore.getState().actionCencelOrder(866503, true);
 
-    await useOrdersStore.getState().actionGetOrder(866503, true);
+    useOrdersStore.setState({ driver_need_gps: false });
+    await useOrdersStore.getState().actionPayOrder(866503, true);
 
     expect(mocks.readDriverPosition).not.toHaveBeenCalled();
     expect(mocks.actionOrder).toHaveBeenCalledWith(
       expect.objectContaining({
+        id: 866503,
+        type_action: 2,
         latitude: '',
         longitude: '',
       })
     );
+    expect(mocks.getPayQr).toHaveBeenCalledWith(
+      expect.objectContaining({
+        order_id: 866503,
+      })
+    );
+  });
+
+  it('does not duplicate watchPosition or open ErrorModal during silent MyCurrentLocation', async () => {
+    const originalGeolocation = navigator.geolocation;
+    let watchErrorCallback: PositionErrorCallback | undefined;
+    const watchPosition = vi.fn((_success: PositionCallback, error?: PositionErrorCallback) => {
+      watchErrorCallback = error;
+      return 42;
+    });
+    Object.defineProperty(globalThis.navigator, 'geolocation', {
+      configurable: true,
+      value: { watchPosition },
+    });
+
+    try {
+      await useOrdersStore.getState().MyCurrentLocation({ silent: true });
+      await useOrdersStore.getState().MyCurrentLocation({ silent: true });
+
+      expect(watchPosition).toHaveBeenCalledTimes(1);
+      watchErrorCallback?.({
+        code: 1,
+        message: 'User denied Geolocation',
+      } as GeolocationPositionError);
+      expect(useOrdersStore.getState().showErrOrder).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis.navigator, 'geolocation', {
+        configurable: true,
+        value: originalGeolocation,
+      });
+    }
   });
 
   it('moves the map home point when cafe coordinates change', async () => {

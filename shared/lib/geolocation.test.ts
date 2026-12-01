@@ -96,6 +96,38 @@ describe('geolocation', () => {
       expect(result.canContinue).toBe(true);
       expect(result.text).toContain('Не удалось определить местоположение');
     });
+
+    it('allows continue for unknown geolocation errors and non-permission DOMExceptions', () => {
+      expect(describeGeolocationError({ code: 0, message: '' }).canContinue).toBe(true);
+      expect(describeGeolocationError(new Error('Unknown geolocation failure')).canContinue).toBe(
+        true
+      );
+      expect(
+        describeGeolocationError(new DOMException('Invalid state', 'InvalidStateError')).canContinue
+      ).toBe(true);
+    });
+
+    it('blocks NotAllowedError and SecurityError DOMExceptions', () => {
+      const denied = describeGeolocationError(
+        new DOMException('User denied geolocation', 'NotAllowedError')
+      );
+      const insecure = describeGeolocationError(
+        new DOMException('Insecure context', 'SecurityError')
+      );
+
+      expect(denied.canContinue).toBe(false);
+      expect(denied.text).toContain('Нет доступа к геолокации');
+      expect(insecure.canContinue).toBe(false);
+      expect(insecure.text).toContain('https');
+    });
+
+    it('allows continue when navigator.geolocation is missing', () => {
+      Reflect.deleteProperty(globalThis.navigator, 'geolocation');
+
+      const result = describeGeolocationError(new Error('Geolocation is not supported'));
+
+      expect(result.canContinue).toBe(true);
+    });
   });
 
   describe('readDriverPosition', () => {
@@ -177,6 +209,84 @@ describe('geolocation', () => {
         longitude: '49.41',
         blocked: false,
       });
+    });
+
+    it('continues immediately without coords when navigator.geolocation is missing', async () => {
+      Reflect.deleteProperty(globalThis.navigator, 'geolocation');
+
+      await expect(readDriverPosition()).resolves.toEqual({
+        latitude: '',
+        longitude: '',
+        blocked: false,
+        message: null,
+      });
+    });
+
+    it('retries after unknown errors or synchronous exceptions and continues without coords', async () => {
+      Object.defineProperty(globalThis.navigator, 'permissions', {
+        configurable: true,
+        value: {
+          query: vi.fn().mockResolvedValue({ state: 'granted' }),
+        },
+      });
+
+      let calls = 0;
+      Object.defineProperty(globalThis.navigator, 'geolocation', {
+        configurable: true,
+        value: {
+          getCurrentPosition: vi.fn((_success: PositionCallback, error?: PositionErrorCallback) => {
+            calls += 1;
+            if (calls === 1) {
+              throw new DOMException('Invalid state', 'InvalidStateError');
+            }
+            error?.({ code: 0, message: '' } as GeolocationPositionError);
+          }),
+        },
+      });
+
+      await expect(readDriverPosition()).resolves.toEqual({
+        latitude: '',
+        longitude: '',
+        blocked: false,
+        message: null,
+      });
+      expect(navigator.geolocation.getCurrentPosition).toHaveBeenCalledTimes(2);
+    });
+
+    it('falls back via JS safety timers when permissions.query and getCurrentPosition hang', async () => {
+      vi.useFakeTimers();
+      try {
+        Object.defineProperty(globalThis.navigator, 'permissions', {
+          configurable: true,
+          value: {
+            query: vi.fn(() => new Promise<PermissionStatus>(() => undefined)),
+          },
+        });
+        Object.defineProperty(globalThis.navigator, 'geolocation', {
+          configurable: true,
+          value: {
+            getCurrentPosition: vi.fn(() => undefined),
+          },
+        });
+
+        const pending = readDriverPosition();
+
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(navigator.geolocation.getCurrentPosition).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(16000);
+        expect(navigator.geolocation.getCurrentPosition).toHaveBeenCalledTimes(2);
+
+        await vi.advanceTimersByTimeAsync(11000);
+        await expect(pending).resolves.toEqual({
+          latitude: '',
+          longitude: '',
+          blocked: false,
+          message: null,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

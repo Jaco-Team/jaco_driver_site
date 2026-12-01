@@ -14,6 +14,8 @@ export interface ReadDriverPositionOptions {
 
 const FIRST_TRY_TIMEOUT_MS = 15000;
 const RETRY_TIMEOUT_MS = 10000;
+const PERMISSION_QUERY_TIMEOUT_MS = 1500;
+const REQUEST_SAFETY_BUFFER_MS = 1000;
 
 export interface GeolocationWaitState {
   /** Когда ожидание закончится по таймауту. */
@@ -47,6 +49,10 @@ export function subscribeGeolocationWait(listener: () => void): () => void {
   };
 }
 
+function isDomException(value: unknown): value is DOMException {
+  return typeof DOMException !== 'undefined' && value instanceof DOMException;
+}
+
 function isGeolocationError(value: unknown): value is GeolocationPositionError {
   return Boolean(value && typeof value === 'object' && 'code' in value);
 }
@@ -64,11 +70,28 @@ function errorMessageOf(error: unknown): string {
 }
 
 function errorCodeOf(error: unknown): number | null {
+  if (isDomException(error)) {
+    return null;
+  }
+
   if (isGeolocationError(error) && typeof error.code === 'number') {
     return error.code;
   }
 
   return null;
+}
+
+function isPermissionBlockedError(error: unknown, code: number | null, raw: string): boolean {
+  if (isDomException(error)) {
+    return error.name === 'NotAllowedError' || error.name === 'SecurityError';
+  }
+
+  return (
+    code === 1 ||
+    raw.includes('denied') ||
+    raw.includes('permission') ||
+    raw.includes('secure origins')
+  );
 }
 
 export function describeGeolocationError(error: unknown): {
@@ -78,13 +101,11 @@ export function describeGeolocationError(error: unknown): {
   const code = errorCodeOf(error);
   const raw = errorMessageOf(error).toLowerCase();
 
-  if (
-    code === 1 ||
-    raw.includes('denied') ||
-    raw.includes('permission') ||
-    raw.includes('secure origins')
-  ) {
-    if (raw.includes('secure origin')) {
+  if (isPermissionBlockedError(error, code, raw)) {
+    if (
+      raw.includes('secure origin') ||
+      (isDomException(error) && error.name === 'SecurityError')
+    ) {
       return {
         text: 'Геолокация недоступна в этом браузере.\n\nОткройте приложение по ссылке https и разрешите доступ к местоположению.',
         canContinue: false,
@@ -97,7 +118,11 @@ export function describeGeolocationError(error: unknown): {
     };
   }
 
-  if (code === 3 || raw.includes('timeout')) {
+  if (
+    code === 3 ||
+    raw.includes('timeout') ||
+    (isDomException(error) && error.name === 'TimeoutError')
+  ) {
     return {
       text: 'Местоположение определяется слишком долго.\n\nПроверьте GPS и интернет. Можно продолжить без точной точки.',
       canContinue: true,
@@ -114,13 +139,13 @@ export function describeGeolocationError(error: unknown): {
   if (!('geolocation' in navigator)) {
     return {
       text: 'Браузер не определяет местоположение.\n\nОбновите браузер или откройте приложение в Chrome либо Safari.',
-      canContinue: false,
+      canContinue: true,
     };
   }
 
   return {
     text: 'Не удалось определить местоположение.\n\nПроверьте GPS, интернет и разрешение на геолокацию, затем повторите действие.',
-    canContinue: false,
+    canContinue: true,
   };
 }
 
@@ -132,9 +157,20 @@ async function queryGeolocationPermission(): Promise<GeolocationPermissionState>
       return 'unknown';
     }
 
-    const status = await permissions.query({ name: 'geolocation' as PermissionName });
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const status = await Promise.race([
+      permissions.query({ name: 'geolocation' as PermissionName }),
+      new Promise<null>((resolve) => {
+        timeoutId = setTimeout(() => resolve(null), PERMISSION_QUERY_TIMEOUT_MS);
+      }),
+    ]).finally(() => {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    });
 
-    if (status.state === 'granted' || status.state === 'denied' || status.state === 'prompt') {
+    if (
+      status &&
+      (status.state === 'granted' || status.state === 'denied' || status.state === 'prompt')
+    ) {
       return status.state;
     }
   } catch {
@@ -151,11 +187,34 @@ function requestPosition(options: PositionOptions): Promise<GeolocationCoordinat
       return;
     }
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => resolve(position.coords),
-      (error) => reject(error),
-      options
-    );
+    let settled = false;
+    const timeoutMs =
+      typeof options.timeout === 'number' && options.timeout > 0
+        ? options.timeout + REQUEST_SAFETY_BUFFER_MS
+        : FIRST_TRY_TIMEOUT_MS + REQUEST_SAFETY_BUFFER_MS;
+
+    const safetyTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject({ code: 3, message: 'Timeout expired' });
+    }, timeoutMs);
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(safetyTimer);
+      fn();
+    };
+
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (position) => finish(() => resolve(position.coords)),
+        (error) => finish(() => reject(error)),
+        options
+      );
+    } catch (error) {
+      finish(() => reject(error));
+    }
   });
 }
 
@@ -195,9 +254,7 @@ async function readPosition(
   markStage: (remainingMs: number) => void
 ): Promise<GeolocationReadResult> {
   if (!('geolocation' in navigator)) {
-    const described = describeGeolocationError(new Error('Geolocation is not supported'));
-
-    return toResult(null, true, described.text);
+    return toResult(null, false, null);
   }
 
   const permission = await queryGeolocationPermission();

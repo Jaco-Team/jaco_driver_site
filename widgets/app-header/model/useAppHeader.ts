@@ -95,7 +95,7 @@ export function useAppHeader(routeTitles: RouteTitles): UseAppHeaderResult {
       await Promise.allSettled([
         getStat(sessionToken, pointId),
         getMyAvgTime(sessionToken, pointId),
-        Promise.resolve(myCurrentLocation()),
+        Promise.resolve(myCurrentLocation({ silent: true })),
       ]);
     })();
   }, [
