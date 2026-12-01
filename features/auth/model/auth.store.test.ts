@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   setOrdersState: vi.fn(),
   clearOfflineCache: vi.fn(),
   markAppOffline: vi.fn(),
+  isOnline: true,
+  offlineCache: null as unknown,
 }));
 
 vi.mock('@/entities/order/model/order.store', () => ({
@@ -35,17 +37,19 @@ vi.mock('@/shared/api/token', () => ({
 vi.mock('@/features/offline/model/connectivity.store', () => ({
   markAppOffline: mocks.markAppOffline,
   markAppOnline: vi.fn(),
-  isAppOnline: () => true,
+  isAppOnline: () => mocks.isOnline,
 }));
 
 vi.mock('@/shared/lib/offline/cache', () => ({
   clearOfflineCache: mocks.clearOfflineCache,
-  readOfflineCache: () => null,
+  readOfflineCache: () => mocks.offlineCache,
   writeOfflineCache: vi.fn(),
 }));
 
 function resetStore() {
   window.localStorage.clear();
+  mocks.isOnline = true;
+  mocks.offlineCache = null;
   useAuthStore.setState({
     isSubmitting: false,
     isSessionRefreshing: false,
@@ -463,5 +467,77 @@ describe('auth store', () => {
     expect(mocks.markAppOffline).not.toHaveBeenCalled();
     expect(window.localStorage.getItem('jaco_driver_explicit_unauthorized')).toBeNull();
     expect(useAuthStore.getState().isSessionRefreshing).toBe(false);
+  });
+
+  it('authenticates immediately from the saved token without calling /me when offline', async () => {
+    mocks.isOnline = false;
+    mocks.getAuthToken.mockReturnValue('token-offline');
+
+    const result = await useAuthStore.getState().refreshSession();
+
+    expect(result).toMatchObject({
+      st: true,
+      isAuth: true,
+      token: 'token-offline',
+    });
+    expect(useAuthStore.getState().session.isAuth).toBe(true);
+    expect(useAuthStore.getState().isSessionRefreshing).toBe(false);
+    expect(mocks.fetchMe).not.toHaveBeenCalled();
+    expect(mocks.markAppOffline).toHaveBeenCalledOnce();
+  });
+
+  it('opens the session immediately when an offline snapshot exists and verifies /me in the background', async () => {
+    mocks.getAuthToken.mockReturnValue('token-cached');
+    mocks.offlineCache = { orders: { orders: [] } };
+    const pending = deferredUser();
+    mocks.fetchMe.mockReturnValueOnce(pending.promise);
+
+    const refreshing = useAuthStore.getState().refreshSession();
+
+    expect(useAuthStore.getState().session).toMatchObject({
+      isAuth: true,
+      token: 'token-cached',
+    });
+    expect(useAuthStore.getState().isSessionRefreshing).toBe(true);
+
+    pending.resolve({ user_id: 7, name: 'Курьер' });
+    await expect(refreshing).resolves.toMatchObject({
+      st: true,
+      isAuth: true,
+      token: 'token-cached',
+      user: { user_id: 7, name: 'Курьер' },
+    });
+    expect(useAuthStore.getState().isSessionRefreshing).toBe(false);
+  });
+
+  it('logs out and clears the offline cache if background /me returns 401 after optimistic boot', async () => {
+    mocks.getAuthToken.mockReturnValue('token-expired');
+    mocks.offlineCache = { orders: { orders: [] } };
+    const pending = deferredUser();
+    mocks.fetchMe.mockReturnValueOnce(pending.promise);
+
+    const refreshing = useAuthStore.getState().refreshSession();
+    expect(useAuthStore.getState().session.isAuth).toBe(true);
+
+    pending.reject({ response: { status: 401 } });
+    await expect(refreshing).resolves.toMatchObject({
+      st: false,
+      isAuth: false,
+      status: 401,
+    });
+    expect(useAuthStore.getState().session.isAuth).toBe(false);
+    expect(mocks.clearAuthToken).toHaveBeenCalledOnce();
+    expect(mocks.clearOfflineCache).toHaveBeenCalledOnce();
+  });
+
+  it('clears stale offline cache when /me belongs to another owner than stored finishOwner', async () => {
+    window.localStorage.setItem('jaco_driver_finish_owner', '7');
+    mocks.getAuthToken.mockReturnValue('token-other');
+    mocks.fetchMe.mockResolvedValueOnce({ user_id: 8, name: 'Другой курьер' });
+
+    await useAuthStore.getState().refreshSession();
+
+    expect(mocks.clearOfflineCache).toHaveBeenCalledOnce();
+    expect(mocks.setTypeDop).toHaveBeenCalledWith([]);
   });
 });

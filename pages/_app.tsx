@@ -37,7 +37,10 @@ import {
   isLocalCabinetPreviewEnabled,
   readDevCabinetOptions,
 } from '@/shared/config/cabinetPreview';
-import { prepareOfflineCabinetPage } from '@/shared/lib/offline/offlineMapAssets';
+import {
+  ensureOfflineMapAssets,
+  prepareOfflineCabinetPage,
+} from '@/shared/lib/offline/offlineMapAssets';
 import { DEFAULT_GLOBAL_FONT_SIZE, normalizeGlobalFontSize } from '@/shared/lib/fontSize';
 
 const YANDEX_METRIKA_IDS = resolveYandexMetrikaIds();
@@ -151,9 +154,21 @@ function MyApp(props: MyAppProps) {
       return;
     }
 
-    void prepareOfflineCabinetPage().catch((error) => {
-      devLog('offline_cabinet_cache_failed', 'Не удалось сохранить экран ЛК для офлайна', error);
-    });
+    const warmOfflineApp = () => {
+      void ensureOfflineMapAssets().catch((error) => {
+        devLog('offline_app_cache_failed', 'Не удалось подготовить офлайн-оболочку сайта', error);
+      });
+      void prepareOfflineCabinetPage().catch((error) => {
+        devLog('offline_cabinet_cache_failed', 'Не удалось сохранить экран ЛК для офлайна', error);
+      });
+    };
+
+    warmOfflineApp();
+    navigator.serviceWorker?.addEventListener?.('controllerchange', warmOfflineApp);
+
+    return () => {
+      navigator.serviceWorker?.removeEventListener?.('controllerchange', warmOfflineApp);
+    };
   }, [authStatus, isOnline]);
 
   useEffect(() => {
