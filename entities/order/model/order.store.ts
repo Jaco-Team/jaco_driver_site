@@ -232,7 +232,7 @@ interface OrdersStore {
   getOrders: (is_reload?: boolean) => Promise<void>;
   set_type_location: () => void;
   showLocationDriver: () => Promise<void>;
-  MyCurrentLocation: () => Promise<void>;
+  MyCurrentLocation: (options?: { silent?: boolean }) => Promise<void>;
   showOrdersMap: (id: number | string) => void;
   setType: (type: OrderType, pointId?: number) => void;
   switchPoint: (pointId: number | null) => void;
@@ -761,12 +761,12 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
 
         if (result.blocked) {
           get().openErrOrder(result.message || 'Не удалось определить местоположение.');
-          setTimeout(() => set({ is_load: false }), 300);
+          setTimeout(() => set({ is_load: false, type_location: 'none' }), 300);
           return;
         }
 
         if (!result.latitude || !result.longitude) {
-          setTimeout(() => set({ is_load: false }), 300);
+          setTimeout(() => set({ is_load: false, type_location: 'none' }), 300);
           return;
         }
 
@@ -792,8 +792,10 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
       }
     },
 
-    MyCurrentLocation: async () => {
+    MyCurrentLocation: async (options = {}) => {
       if (!get().driver_need_gps) return;
+      if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
+      if (get().id_watch !== null) return;
 
       try {
         let blockedNoticeShown = false;
@@ -818,7 +820,7 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
             const described = describeGeolocationError(error);
             devLog('orders_watch_position_error', 'Watch position error', error);
 
-            if (!described.canContinue && !blockedNoticeShown) {
+            if (!options.silent && !described.canContinue && !blockedNoticeShown) {
               blockedNoticeShown = true;
               get().openErrOrder(described.text);
             }
@@ -1084,12 +1086,9 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
         emitOrderTakeStarted(order_id);
         startOrderAction();
 
-        const coords = await resolveDriverCoords();
-        if (!coords) return;
-
         await get().actionOrder({
-          latitude: coords.latitude,
-          longitude: coords.longitude,
+          latitude: '',
+          longitude: '',
           data: { order_id, type: 1, is_map },
         });
       });
@@ -1115,15 +1114,12 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
       return runLockedOrderAction(async () => {
         get().setActiveConfirm(false);
 
-        const result = await readDriverPosition({ showWait: true });
-        if (result.blocked) {
-          get().openErrOrder(result.message || 'Не удалось определить местоположение.');
-          return;
-        }
+        const coords = await resolveDriverCoords();
+        if (!coords) return;
 
         await get().actionPay({
-          latitude: result.latitude,
-          longitude: result.longitude,
+          latitude: coords.latitude,
+          longitude: coords.longitude,
           data: { order_id, is_map },
         });
       });
