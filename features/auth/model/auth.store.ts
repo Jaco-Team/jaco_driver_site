@@ -1,4 +1,4 @@
-import { setFinishOwner } from '@/entities/order/model/pendingFinishes';
+import { finishOwner, setFinishOwner } from '@/entities/order/model/pendingFinishes';
 import { createWithEqualityFn } from 'zustand/traditional';
 import { shallow } from 'zustand/shallow';
 import { useOrdersStore } from '@/entities/order/model/order.store';
@@ -6,10 +6,10 @@ import { useOrdersStore } from '@/entities/order/model/order.store';
 import { fetchMe, loginToken } from '@/features/auth/api/auth.api';
 import { getApiErrorInfo, getAuthErrorMessage, getAuthSecurityState } from '@/shared/api/errors';
 import { clearAuthToken, getAuthToken } from '@/shared/api/token';
-import { clearOfflineCache } from '@/shared/lib/offline/cache';
+import { clearOfflineCache, readOfflineCache } from '@/shared/lib/offline/cache';
 import { isConnectivityError } from '@/shared/lib/offline/isConnectivityError';
-import { markAppOffline } from '@/features/offline/model/connectivity.store';
-import type { ApiResponse, User } from '@/shared/api/types';
+import { isAppOnline, markAppOffline } from '@/features/offline/model/connectivity.store';
+import type { User } from '@/shared/api/types';
 
 export interface AuthSession {
   isAuth: boolean | 'load';
@@ -79,9 +79,11 @@ function resetOrderStatusFilter(): void {
 function resetStatusFilterForSession(
   previous: AuthSession,
   next: AuthSession,
-  freshLogin = false
+  freshLogin = false,
+  storedOwner: string | null = null
 ): void {
-  const previousOwner = previous.user?.user_id ?? previous.user?.id ?? previous.user?.login;
+  const previousOwner =
+    previous.user?.user_id ?? previous.user?.id ?? previous.user?.login ?? storedOwner;
   const nextOwner = next.user?.user_id ?? next.user?.id ?? next.user?.login;
   const accountChanged =
     previousOwner != null && nextOwner != null && String(previousOwner) !== String(nextOwner);
@@ -93,6 +95,11 @@ function resetStatusFilterForSession(
   if (accountChanged) {
     clearOfflineCache();
   }
+}
+
+function hasOfflineSnapshot(): boolean {
+  const cached = readOfflineCache();
+  return Boolean(cached?.orders || cached?.settings);
 }
 
 function initialSession(): AuthSession {
@@ -247,6 +254,25 @@ export const useAuthStore = createWithEqualityFn<AuthStore>(
         };
       }
 
+      const trimmedToken = requestToken.trim();
+
+      if (!isAppOnline() && trimmedToken) {
+        markAppOffline();
+        const current = get().session;
+        const authData: AuthSession = {
+          isAuth: true,
+          token: trimmedToken,
+          user: current.user,
+        };
+        set({ session: authData, isSessionRefreshing: false });
+        return {
+          st: true,
+          ...authData,
+          text: 'Нет интернета',
+          status: null,
+        };
+      }
+
       if (get().isSessionRefreshing) {
         return currentAuthResult(get(), 'load');
       }
@@ -257,13 +283,26 @@ export const useAuthStore = createWithEqualityFn<AuthStore>(
         getAuthToken() === requestToken &&
         !readExplicitUnauthorized();
       const currentResult = () => currentAuthResult(get(), get().session.isAuth);
-      set({ isSessionRefreshing: true });
+
+      if (get().session.isAuth === 'load' && trimmedToken && hasOfflineSnapshot()) {
+        set({
+          isSessionRefreshing: true,
+          session: {
+            isAuth: true,
+            token: trimmedToken,
+            user: get().session.user,
+          },
+        });
+      } else {
+        set({ isSessionRefreshing: true });
+      }
 
       try {
+        const storedOwner = finishOwner();
         const me = await fetchMe();
         if (!isCurrentRequest()) return currentResult();
         const authData = sessionFromUser(me, requestToken);
-        resetStatusFilterForSession(get().session, authData);
+        resetStatusFilterForSession(get().session, authData, false, storedOwner);
         const result = {
           st: true,
           ...authData,

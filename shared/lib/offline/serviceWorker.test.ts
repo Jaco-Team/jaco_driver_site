@@ -9,7 +9,7 @@ const workerVersion = workerSource.match(/^const VERSION = '(v\d+)';$/m)?.[1];
 if (!workerVersion) throw new Error('Missing service worker cache version');
 const assetCacheName = `jaco-assets-${workerVersion}`;
 
-function createWorker() {
+function createWorker(options: { onLine?: boolean } = {}) {
   const match = vi.fn().mockResolvedValue(undefined);
   const put = vi.fn().mockResolvedValue(undefined);
   const open = vi.fn().mockResolvedValue({ put });
@@ -19,6 +19,7 @@ function createWorker() {
   runInNewContext(workerSource, {
     self: {
       location: { origin: window.location.origin },
+      ...(options.onLine !== undefined ? { navigator: { onLine: options.onLine } } : {}),
       addEventListener: (name: string, callback: (event: unknown) => void) => {
         listeners[name] = callback;
       },
@@ -52,7 +53,7 @@ describe('service worker network fallbacks', () => {
     vi.useRealTimers();
   });
 
-  it('aborts a stalled navigation after 15 seconds and serves the cached page', async () => {
+  it('aborts a stalled navigation after 3.5 seconds when a cached page exists', async () => {
     vi.useFakeTimers();
     const worker = createWorker();
     const cached = new Response('cached page');
@@ -66,14 +67,60 @@ describe('service worker network fallbacks', () => {
     });
 
     const response = worker.request('/list_orders', 'navigate');
-    await vi.advanceTimersByTimeAsync(14_999);
+    await vi.advanceTimersByTimeAsync(3_499);
     expect(signal?.aborted).toBe(false);
-    expect(worker.match).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
 
     await expect(response).resolves.toBe(cached);
     expect(signal?.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('waits 15 seconds on a stalled navigation when no cached page exists', async () => {
+    vi.useFakeTimers();
+    const worker = createWorker();
+    const offline = new Response('offline screen');
+    worker.match.mockImplementation(async (request) =>
+      request === '/offline.html' ? offline : undefined
+    );
+    let signal: AbortSignal | undefined;
+    worker.fetchMock.mockImplementation((_request, options: RequestInit) => {
+      signal = options.signal as AbortSignal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('Timeout', 'AbortError')));
+      });
+    });
+
+    const response = worker.request('/list_orders', 'navigate');
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(response).resolves.toBe(offline);
+    expect(signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('serves the cached page immediately without hitting the network when navigator.onLine is false', async () => {
+    const worker = createWorker({ onLine: false });
+    const cached = new Response('cached page');
+    worker.match.mockResolvedValue(cached);
+
+    await expect(worker.request('/list_orders', 'navigate')).resolves.toBe(cached);
+    expect(worker.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('falls back to cached /list_orders when navigating to / offline', async () => {
+    const worker = createWorker();
+    const cachedOrdersShell = new Response('orders shell');
+    worker.fetchMock.mockRejectedValue(new Error('Offline'));
+    worker.match.mockImplementation(async (request) => {
+      const url =
+        typeof request === 'string' ? request : ((request as { url?: string })?.url ?? '');
+      return url.endsWith('/list_orders') ? cachedOrdersShell : undefined;
+    });
+
+    await expect(worker.request('/', 'navigate')).resolves.toBe(cachedOrdersShell);
   });
 
   it('serves the offline screen when navigation fails without a saved page', async () => {

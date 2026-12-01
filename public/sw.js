@@ -4,8 +4,9 @@
  * are not stored here: they live in localStorage (shared/lib/offline/cache.ts).
  */
 
-const VERSION = 'v51';
+const VERSION = 'v52';
 const NETWORK_TIMEOUT_MS = 15_000;
+const NAVIGATION_CACHE_TIMEOUT_MS = 3_500;
 const PAGE_CACHE = `jaco-pages-${VERSION}`;
 const ASSET_CACHE = `jaco-assets-${VERSION}`;
 const OFFLINE_APP_CACHE = 'jaco-offline-app-v2';
@@ -78,9 +79,9 @@ async function matchCache(request, options) {
   }
 }
 
-async function fetchWithTimeout(request) {
+async function fetchWithTimeout(request, timeoutMs = NETWORK_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), NETWORK_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     return await fetch(request, { signal: controller.signal });
@@ -89,28 +90,72 @@ async function fetchWithTimeout(request) {
   }
 }
 
-async function handleNavigation(request) {
+async function matchCachedPage(request) {
+  const direct =
+    (await matchCache(request, { cacheName: PAGE_CACHE, ignoreVary: true })) ||
+    (await matchCache(request, {
+      cacheName: PAGE_CACHE,
+      ignoreSearch: true,
+      ignoreVary: true,
+    })) ||
+    (await matchCache(request, {
+      cacheName: OFFLINE_APP_CACHE,
+      ignoreSearch: true,
+      ignoreVary: true,
+    }));
+
+  if (direct) {
+    return direct;
+  }
+
   try {
-    const response = await fetchWithTimeout(request);
+    const url = new URL(request.url);
+    if (url.pathname === '/') {
+      const listOrdersUrl = new URL('/list_orders', url.origin).href;
+      return (
+        (await matchCache(listOrdersUrl, { cacheName: PAGE_CACHE, ignoreVary: true })) ||
+        (await matchCache(listOrdersUrl, {
+          cacheName: PAGE_CACHE,
+          ignoreSearch: true,
+          ignoreVary: true,
+        })) ||
+        (await matchCache(listOrdersUrl, {
+          cacheName: OFFLINE_APP_CACHE,
+          ignoreSearch: true,
+          ignoreVary: true,
+        }))
+      );
+    }
+  } catch {
+    return undefined;
+  }
+
+  return undefined;
+}
+
+async function handleNavigation(request) {
+  const cached = await matchCachedPage(request);
+
+  if (cached && self.navigator && self.navigator.onLine === false) {
+    return cached;
+  }
+
+  try {
+    const response = await fetchWithTimeout(
+      request,
+      cached ? NAVIGATION_CACHE_TIMEOUT_MS : NETWORK_TIMEOUT_MS
+    );
     await putInCache(PAGE_CACHE, request, response);
 
     return response;
   } catch (error) {
-    const cached =
-      (await matchCache(request, { cacheName: PAGE_CACHE, ignoreVary: true })) ||
-      (await matchCache(request, {
-        cacheName: PAGE_CACHE,
-        ignoreSearch: true,
-        ignoreVary: true,
-      })) ||
-      (await matchCache(request, {
-        cacheName: OFFLINE_APP_CACHE,
-        ignoreSearch: true,
-        ignoreVary: true,
-      }));
-
     if (cached) {
       return cached;
+    }
+
+    const fallback = await matchCachedPage(request);
+    if (fallback) {
+      return fallback;
     }
 
     const offline = await matchCache(OFFLINE_URL);
