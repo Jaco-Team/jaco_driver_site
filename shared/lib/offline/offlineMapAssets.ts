@@ -1,11 +1,24 @@
 import { OFFLINE_MAP_RUNTIME_URL } from './offlineMapRuntime';
 
 export const OFFLINE_APP_CACHE_NAME = 'jaco-offline-app-v2';
+export const OFFLINE_WARMUP_INITIAL_DELAY_MS = 8_000;
+export const OFFLINE_WARMUP_IDLE_TIMEOUT_MS = 5_000;
+const MAX_CONCURRENT_ASSET_FETCHES = 3;
 const IS_DEVELOPMENT = process.env.NODE_ENV === 'development';
 const OFFLINE_APP_ROUTES = IS_DEVELOPMENT
   ? []
   : ['/list_orders', '/map_orders', '/price', '/graph', '/statistics', '/settings', '/feedback'];
 let ensurePromise: Promise<void> | null = null;
+
+interface NetworkInformationLike {
+  saveData?: boolean;
+  effectiveType?: string;
+}
+
+type IdleWindow = Window & {
+  requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+  cancelIdleCallback?: (handle: number) => void;
+};
 
 export const OFFLINE_MAP_ASSET_PATHS = [
   OFFLINE_MAP_RUNTIME_URL,
@@ -16,8 +29,47 @@ export const OFFLINE_MAP_ASSET_PATHS = [
   '/offline-map/runtime/maplibre-gl.css?v=6.19.0',
 ];
 
+function getAssetUrl(path: string): URL {
+  return new URL(path, window.location.origin);
+}
+
 function getAssetRequest(path: string): Request {
-  return new Request(new URL(path, window.location.origin).href);
+  return new Request(getAssetUrl(path).href);
+}
+
+function isImmutableVersionedAsset(url: URL): boolean {
+  if (url.pathname.startsWith('/_next/static/')) {
+    return true;
+  }
+
+  return url.pathname.startsWith('/offline-map/runtime/') && url.searchParams.has('v');
+}
+
+function resolveAssetFetchCacheMode(url: URL): RequestCache {
+  return isImmutableVersionedAsset(url) ? 'default' : 'no-store';
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) {
+    return;
+  }
+
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex;
+        nextIndex += 1;
+        await worker(items[currentIndex]!);
+      }
+    })
+  );
 }
 
 function linkedAppAssets(html: string): URL[] {
@@ -68,17 +120,15 @@ async function cacheOfflinePage(cache: Cache, route: string): Promise<void> {
 
   const html = await routeResponse.clone().text();
   const linkedAssets = linkedAppAssets(html);
-  await Promise.all(
-    linkedAssets.map(async (url) => {
-      const request = new Request(url.href);
-      const cached = await cache.match(request, { ignoreVary: true });
-      if (cached?.ok) return;
-      const response = await fetch(request, { cache: 'no-store' });
-      if (!response.ok)
-        throw new Error('Не удалось сохранить файлы для открытия сайта без интернета.');
-      await cache.put(request, response);
-    })
-  );
+  await runWithConcurrency(linkedAssets, MAX_CONCURRENT_ASSET_FETCHES, async (url) => {
+    const request = new Request(url.href);
+    const cached = await cache.match(request, { ignoreVary: true });
+    if (cached?.ok) return;
+    const response = await fetch(request, { cache: resolveAssetFetchCacheMode(url) });
+    if (!response.ok)
+      throw new Error('Не удалось сохранить файлы для открытия сайта без интернета.');
+    await cache.put(request, response);
+  });
   await cache.put(routeRequest, routeResponse);
 }
 
@@ -96,14 +146,15 @@ async function cacheOfflineAppAssets(): Promise<void> {
   const cache = await caches.open(OFFLINE_APP_CACHE_NAME);
 
   for (const path of OFFLINE_MAP_ASSET_PATHS) {
-    const request = getAssetRequest(path);
+    const url = getAssetUrl(path);
+    const request = new Request(url.href);
     const cached = await cache.match(request, { ignoreVary: true });
 
     if (cached) {
       continue;
     }
 
-    const response = await fetch(request, { cache: 'no-store' });
+    const response = await fetch(request, { cache: resolveAssetFetchCacheMode(url) });
 
     if (!response.ok) {
       throw new Error(`Не удалось сохранить ${path}`);
@@ -117,6 +168,67 @@ async function cacheOfflineAppAssets(): Promise<void> {
   }
 
   void navigator.storage?.persist?.().catch(() => false);
+}
+
+export function shouldSkipAutomaticOfflineWarmup(): boolean {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+
+  const connection = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
+  if (!connection) {
+    return false;
+  }
+
+  if (connection.saveData === true) {
+    return true;
+  }
+
+  return connection.effectiveType === 'slow-2g' || connection.effectiveType === '2g';
+}
+
+export function scheduleOfflineAppWarmup(
+  runWarmup: () => Promise<void>,
+  delayMs: number = OFFLINE_WARMUP_INITIAL_DELAY_MS
+): () => void {
+  if (typeof window === 'undefined' || shouldSkipAutomaticOfflineWarmup()) {
+    return () => {};
+  }
+
+  const idleWindow = window as IdleWindow;
+  let cancelled = false;
+  let idleHandle: number | null = null;
+
+  const timerId = window.setTimeout(() => {
+    if (cancelled || shouldSkipAutomaticOfflineWarmup()) {
+      return;
+    }
+
+    const start = () => {
+      idleHandle = null;
+      if (!cancelled && !shouldSkipAutomaticOfflineWarmup()) {
+        void runWarmup();
+      }
+    };
+
+    if (typeof idleWindow.requestIdleCallback === 'function') {
+      idleHandle = idleWindow.requestIdleCallback(start, {
+        timeout: OFFLINE_WARMUP_IDLE_TIMEOUT_MS,
+      });
+      return;
+    }
+
+    start();
+  }, delayMs);
+
+  return () => {
+    cancelled = true;
+    window.clearTimeout(timerId);
+    if (idleHandle !== null && typeof idleWindow.cancelIdleCallback === 'function') {
+      idleWindow.cancelIdleCallback(idleHandle);
+      idleHandle = null;
+    }
+  };
 }
 
 export function ensureOfflineMapAssets(): Promise<void> {

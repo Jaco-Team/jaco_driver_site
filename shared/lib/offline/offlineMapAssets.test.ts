@@ -3,9 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   OFFLINE_APP_CACHE_NAME,
   OFFLINE_MAP_ASSET_PATHS,
+  OFFLINE_WARMUP_INITIAL_DELAY_MS,
   hasOfflineMapAssets,
   ensureOfflineMapAssets,
   prepareOfflineCabinetPage,
+  scheduleOfflineAppWarmup,
+  shouldSkipAutomaticOfflineWarmup,
 } from './offlineMapAssets';
 
 describe('offline application assets', () => {
@@ -147,5 +150,78 @@ describe('offline application assets', () => {
     });
     vi.stubGlobal('caches', { open: vi.fn() });
     await expect(hasOfflineMapAssets()).resolves.toBe(false);
+  });
+
+  it('reuses browser HTTP cache for immutable Next static and versioned runtime assets while keeping HTML fresh', async () => {
+    const cache = { match: vi.fn(async () => undefined), put: vi.fn(async () => undefined) };
+    vi.stubGlobal('caches', { open: vi.fn(async () => cache) });
+    const seenModes = new Map<string, RequestCache | undefined>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (request: Request, init?: RequestInit) => {
+        const url = new URL(request.url);
+        seenModes.set(`${url.pathname}${url.search}`, init?.cache);
+        if (url.pathname === '/lk') {
+          return new Response(
+            '<script src="/_next/static/chunks/main-abc123.js"></script><link rel="stylesheet" href="/_next/static/css/app.css">'
+          );
+        }
+        return new Response('asset');
+      })
+    );
+
+    await prepareOfflineCabinetPage();
+    expect(seenModes.get('/lk')).toBe('no-store');
+    expect(seenModes.get('/_next/static/chunks/main-abc123.js')).toBe('default');
+    expect(seenModes.get('/_next/static/css/app.css')).toBe('default');
+
+    await ensureOfflineMapAssets();
+    expect(seenModes.get('/offline-map/runtime/maplibre-gl.mjs?v=6.19.0')).toBe('default');
+    expect(seenModes.get('/offline-map/yandex-logo-ru.svg')).toBe('no-store');
+    expect(seenModes.get('/list_orders')).toBe('no-store');
+  });
+
+  it('defers automatic background warmup until after the startup delay and cancels cleanly', async () => {
+    vi.useFakeTimers();
+    try {
+      const warmup = vi.fn(async () => undefined);
+      const cancel = scheduleOfflineAppWarmup(warmup);
+
+      expect(warmup).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(OFFLINE_WARMUP_INITIAL_DELAY_MS - 1);
+      expect(warmup).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(warmup).toHaveBeenCalledTimes(1);
+
+      const secondWarmup = vi.fn(async () => undefined);
+      const cancelSecond = scheduleOfflineAppWarmup(secondWarmup);
+      cancelSecond();
+      vi.advanceTimersByTime(OFFLINE_WARMUP_INITIAL_DELAY_MS + 1000);
+      expect(secondWarmup).not.toHaveBeenCalled();
+      cancel();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('skips automatic background warmup on saveData or 2g connections', () => {
+    vi.stubGlobal('navigator', {
+      connection: { saveData: true, effectiveType: '4g' },
+      serviceWorker: { controller: { scriptURL: 'https://localhost/sw.js' } },
+    });
+    expect(shouldSkipAutomaticOfflineWarmup()).toBe(true);
+
+    vi.stubGlobal('navigator', {
+      connection: { saveData: false, effectiveType: '2g' },
+      serviceWorker: { controller: { scriptURL: 'https://localhost/sw.js' } },
+    });
+    expect(shouldSkipAutomaticOfflineWarmup()).toBe(true);
+
+    vi.stubGlobal('navigator', {
+      connection: { saveData: false, effectiveType: '4g' },
+      serviceWorker: { controller: { scriptURL: 'https://localhost/sw.js' } },
+    });
+    expect(shouldSkipAutomaticOfflineWarmup()).toBe(false);
   });
 });
