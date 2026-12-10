@@ -7,14 +7,23 @@ import {
   type DocumentHeadTagsProps,
 } from '@mui/material-nextjs/v16-pagesRouter';
 
+import { apiConfig } from '@/shared/api/config';
 import { roboto } from '@/shared/ui/Font';
 
 type DocumentProps = DocumentInitialProps & DocumentHeadTagsProps;
 
 export default function Document(props: DocumentProps) {
+  const shouldPreconnectApi = !apiConfig.isApiProxyEnabled && Boolean(apiConfig.apiOrigin);
+
   return (
     <Html lang="ru" data-scroll="0">
       <Head>
+        {shouldPreconnectApi ? (
+          <>
+            <link rel="dns-prefetch" href={apiConfig.apiOrigin} />
+            <link rel="preconnect" href={apiConfig.apiOrigin} crossOrigin="anonymous" />
+          </>
+        ) : null}
         <DocumentHeadTags {...props} />
       </Head>
       <body className={roboto.variable}>

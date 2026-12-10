@@ -40,6 +40,7 @@ import {
 import {
   ensureOfflineMapAssets,
   prepareOfflineCabinetPage,
+  scheduleOfflineAppWarmup,
 } from '@/shared/lib/offline/offlineMapAssets';
 import { DEFAULT_GLOBAL_FONT_SIZE, normalizeGlobalFontSize } from '@/shared/lib/fontSize';
 
@@ -154,20 +155,33 @@ function MyApp(props: MyAppProps) {
       return;
     }
 
-    const warmOfflineApp = () => {
-      void ensureOfflineMapAssets().catch((error) => {
+    let cancelScheduledWarmup = () => {};
+
+    const runOfflineWarmup = async () => {
+      try {
+        await ensureOfflineMapAssets();
+      } catch (error) {
         devLog('offline_app_cache_failed', 'Не удалось подготовить офлайн-оболочку сайта', error);
-      });
-      void prepareOfflineCabinetPage().catch((error) => {
+      }
+
+      try {
+        await prepareOfflineCabinetPage();
+      } catch (error) {
         devLog('offline_cabinet_cache_failed', 'Не удалось сохранить экран ЛК для офлайна', error);
-      });
+      }
     };
 
-    warmOfflineApp();
-    navigator.serviceWorker?.addEventListener?.('controllerchange', warmOfflineApp);
+    const scheduleWarmup = () => {
+      cancelScheduledWarmup();
+      cancelScheduledWarmup = scheduleOfflineAppWarmup(runOfflineWarmup);
+    };
+
+    scheduleWarmup();
+    navigator.serviceWorker?.addEventListener?.('controllerchange', scheduleWarmup);
 
     return () => {
-      navigator.serviceWorker?.removeEventListener?.('controllerchange', warmOfflineApp);
+      cancelScheduledWarmup();
+      navigator.serviceWorker?.removeEventListener?.('controllerchange', scheduleWarmup);
     };
   }, [authStatus, isOnline]);
 
