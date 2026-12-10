@@ -13,7 +13,6 @@ import {
 import type { MapViewport } from '../model/mapViewport';
 import { useOfflineMapStore } from '@/entities/offline-map/model/offlineMap.store';
 import { OrdersMapCompass } from './OrdersMapCompass';
-import { OrdersMapRasterFilter } from './OrdersMapRasterFilter';
 import { OrdersMapOfflineList } from './OrdersMapOfflineList';
 
 function getErrorText(error: unknown): string {
@@ -195,7 +194,6 @@ export function OrdersOfflineMap({
 
   return (
     <div className="orders-offline-map-stage" data-map-theme={dark ? 'dark' : 'light'}>
-      {dark ? <OrdersMapRasterFilter /> : null}
       <div
         ref={containerRef}
         className="orders-offline-map-stage__map"

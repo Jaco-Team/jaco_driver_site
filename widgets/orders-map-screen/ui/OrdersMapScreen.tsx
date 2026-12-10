@@ -45,7 +45,6 @@ import { OrderConfirmModal } from '@/widgets/order/ui/components/OrderConfirmMod
 import { useOrdersRefreshOnReturn } from '@/widgets/order/model/useOrdersRefreshOnReturn';
 import { useOrdersMapScreen } from '../model/useOrdersMapScreen';
 import { OrdersMapCompass } from './OrdersMapCompass';
-import { OrdersMapRasterFilter } from './OrdersMapRasterFilter';
 import { OrdersOfflineMap } from './OrdersOfflineMap';
 
 const YANDEX_MAPS_API_KEY = process.env.NEXT_PUBLIC_YANDEX_MAPS_API_KEY ?? '';
@@ -928,7 +927,6 @@ export function OrdersMapScreen() {
               backgroundColor: isDarkMap ? '#2e3c4e' : undefined,
             }}
           >
-            {isDarkMap ? <OrdersMapRasterFilter /> : null}
             <YMaps
               key={`orders-online-map-${onlineMapAttempt}`}
               query={{

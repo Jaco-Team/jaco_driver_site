@@ -411,20 +411,15 @@
   }
 }
 
-.orders-map-road-filter {
-  position: absolute;
-  width: 0;
-  height: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
 // The same raster filter is used by the API 2.1 ground pane and offline tiles.
 // Markers, traffic, controls, and attribution stay outside it.
+// Only CSS filter functions: WebKit renders `url(#svg-filter)` without the GPU,
+// which dropped pinch-zoom to ~20 fps on iPhone. The chain relies on per-step
+// clamping to turn yellow roads steel-blue without turning parks pink.
 .orders-map-stage__online-map[data-map-theme='dark'] [class*='-ground-pane'],
 .orders-offline-map-stage[data-map-theme='dark'] .maplibregl-canvas {
-  filter: invert(78%) sepia(15%) hue-rotate(175deg) brightness(92%) contrast(96%) saturate(115%)
-    url('#orders-map-dark-roads');
+  filter: invert(91%) saturate(389%) hue-rotate(99deg) sepia(80%) hue-rotate(200deg) saturate(70%)
+    brightness(128%) contrast(100%);
 }
 
 .orders-map-traffic {
