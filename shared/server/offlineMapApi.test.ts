@@ -296,6 +296,10 @@ describe('offline map API', () => {
   });
 
   it('limits tile requests per client before contacting Yandex', async () => {
+    // The limiter counts per wall-clock second; freeze Date so a slow runner
+    // cannot cross a second boundary between the 24th and 25th request.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T08:00:00.100Z'));
     const session = createOfflineMapSession({ pointId: 7, bounds, minZoom: 10, maxZoom: 10 })!;
     const range = verifyOfflineMapSession(session)!.ranges[0];
     const fetchMock = vi.fn().mockResolvedValue({
