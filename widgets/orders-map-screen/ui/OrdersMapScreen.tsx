@@ -408,6 +408,9 @@ const OrdersMapHomePoint = memo(function OrdersMapHomePoint({
       options={
         {
           iconLayout: homeLayout,
+          zIndex: 1000,
+          zIndexHover: 1000,
+          zIndexActive: 1000,
         } as any
       }
     />

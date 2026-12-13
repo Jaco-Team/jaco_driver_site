@@ -135,6 +135,25 @@ const order = {
 };
 
 describe('offline marker coordinate anchors', () => {
+  it('keeps the cafe above order markers after refreshing orders', async () => {
+    const onHomeClick = vi.fn();
+    const { markers, handle, onOrderClick } = await openMap([order], { onHomeClick });
+    const home = markers[0].settings.element;
+    const expectHomeAboveOrder = (marker) => {
+      expect(Number(getComputedStyle(home).zIndex)).toBeGreaterThan(
+        Number(getComputedStyle(marker.settings.element).zIndex)
+      );
+    };
+
+    expectHomeAboveOrder(markers[1]);
+    handle.updateGroups([{ ...order, count: 2, label: '' }]);
+    expectHomeAboveOrder(markers[2]);
+    home.click();
+    expect(onHomeClick).toHaveBeenCalledOnce();
+    expect(onOrderClick).not.toHaveBeenCalled();
+    handle.destroy();
+  });
+
   it.each([
     [{ incomplete: true, expiresAt: Date.now() + 60_000 }, 'Карта скачана не полностью'],
     [{ expiresAt: Date.now() - 1000 }, 'Срок хранения карты истёк'],
@@ -213,27 +232,67 @@ describe('offline marker coordinate anchors', () => {
       handle.destroy();
     }
   );
-  it('does not let a long label, a count or a large font change the coordinate footprint', async () => {
+  it('does not let a long label or a large font change a single marker coordinate footprint', async () => {
     const { markers, handle, onOrderClick } = await openMap([order], {
       globalFontSize: 22,
       mapScale: '1.3',
     });
-    handle.updateGroups([{ ...order, label: 'Очень длинная подпись времени заказа', count: 12 }]);
+    handle.updateGroups([{ ...order, label: 'Очень длинная подпись времени заказа' }]);
     const marker = markers.at(-1);
     const element = marker.settings.element;
     expect(marker.settings.anchor).toBe('center');
     expect(marker.coordinate).toEqual([49.42, 53.52]);
     expect(Number.parseFloat(element.style.width)).toBeCloseTo(31.2);
     expect(element.style.height).toBe(element.style.width);
-    expect(element.querySelector('.offline-order-marker__count').parentElement.className).toBe(
-      'offline-order-marker__details'
-    );
     element.querySelector('.offline-order-marker__label').click();
     expect(onOrderClick).toHaveBeenCalledWith(7);
     handle.destroy();
   });
+  it.each([2, 5, 105])(
+    'renders a centered group counter with statuses instead of a time label: %i',
+    async (count) => {
+      const { markers, handle, onOrderClick } = await openMap(
+        [
+          {
+            ...order,
+            count,
+            isLocation: true,
+            statusColors: Array.from({ length: count }, () => 'green'),
+          },
+        ],
+        { mapScale: '1.3', globalFontSize: 22 }
+      );
+      const marker = markers[1];
+      const element = marker.settings.element;
+      const icon = element.querySelector('.offline-order-marker__icon');
+      const counter = element.querySelector('.map-marker-cluster');
+
+      expect(marker.settings.anchor).toBe('center');
+      expect(marker.coordinate).toEqual([49.42, 53.52]);
+      expect(element.style.width).toBe('34px');
+      expect(element.style.height).toBe('34px');
+      expect(counter.parentElement).toBe(icon);
+      expect(counter.style.width).toBe(element.style.width);
+      expect(counter.style.height).toBe(element.style.height);
+      expect(counter.textContent).toBe(count > 99 ? '99+' : String(count));
+      expect(element.querySelector('.offline-order-marker__label')).toBeNull();
+      expect(element.querySelector('svg')).toBeNull();
+      expect(element.querySelectorAll('.map-marker-status')).toHaveLength(Math.min(count, 3));
+      if (count > 3)
+        expect(element.querySelector('.map-marker-status-overflow').textContent).toBe(
+          `+${count - 3}`
+        );
+      expect(getComputedStyle(icon).position).toBe('relative');
+      expect(getComputedStyle(element.querySelector('.map-marker-statuses')).position).toBe(
+        'absolute'
+      );
+      counter.click();
+      expect(onOrderClick).toHaveBeenCalledWith(7);
+      handle.destroy();
+    }
+  );
   it('anchors a location pin by its tip, not by its label or circle center', async () => {
-    const { markers, handle } = await openMap([{ ...order, isLocation: true, count: 2 }], {
+    const { markers, handle } = await openMap([{ ...order, isLocation: true }], {
       mapScale: '0.5',
     });
     const marker = markers[1];

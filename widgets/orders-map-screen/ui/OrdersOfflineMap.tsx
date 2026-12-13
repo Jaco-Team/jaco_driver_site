@@ -75,10 +75,13 @@ export function OrdersOfflineMap({
         idText: group.representative.id_text || `#${group.representative.id}`,
         address: group.representative.addr || '',
         label:
-          group.representative.point_text ||
-          group.representative.id_text ||
-          `#${group.representative.id}`,
+          group.count > 1
+            ? ''
+            : group.representative.point_text ||
+              group.representative.id_text ||
+              `#${group.representative.id}`,
         color: sanitizeCssColor(group.statusColors[0]),
+        statusColors: group.statusColors.map((color) => sanitizeCssColor(color)),
         count: group.count,
         isLocation: Boolean(group.representative.close_time_),
       })),

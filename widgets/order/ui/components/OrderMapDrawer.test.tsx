@@ -203,6 +203,8 @@ describe('OrderMapDrawer', () => {
 
     expect(screen.getByTestId('order-map-group-title')).toHaveTextContent('2 заказа по адресу');
     expect(screen.getByTestId('order-map-group-address')).toHaveTextContent('улица Ленина, 85');
+    expect(screen.getByText('11:51 (48 мин.)')).toBeInTheDocument();
+    expect(screen.getByText('11:38 (45 мин.)')).toBeInTheDocument();
     expect(screen.queryByTestId('order-card')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('order-map-group-order-900002'));

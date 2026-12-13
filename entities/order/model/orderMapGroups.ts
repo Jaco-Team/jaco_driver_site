@@ -53,6 +53,21 @@ export function getOrderMapLocationKey(order: Order): string | null {
     return null;
   }
 
+  const address =
+    typeof order.addr === 'string'
+      ? order.addr
+          .trim()
+          .replace(/\s+/g, ' ')
+          .replace(/\s*,\s*/g, ', ')
+          .toLowerCase()
+      : '';
+
+  // addr is the backend's street + house, without entrance/floor/apartment.
+  // Incomplete addresses retain coordinate grouping for existing cached orders.
+  if (/^.+,\s*\d[^,]*$/.test(address)) {
+    return `address:${address}`;
+  }
+
   return coordinate.map((value) => value.toFixed(MAP_LOCATION_PRECISION)).join(':');
 }
 
@@ -79,6 +94,7 @@ export function groupOrdersByMapLocation(
 
       if (getOrderUrgency(order) < getOrderUrgency(existing.representative)) {
         existing.representative = order;
+        existing.coordinate = coordinate;
       }
 
       existing.statusColors.push(color);

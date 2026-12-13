@@ -24,7 +24,7 @@ const PRECACHE_URLS = [
   '/offline-map/runtime/maplibre-gl-shared.mjs?v=6.19.0',
   '/offline-map/runtime/maplibre-gl-worker.mjs?v=6.19.0',
   '/offline-map/runtime/maplibre-gl.css?v=6.19.0',
-  '/offline-map/offline-orders-map.mjs?v=36',
+  '/offline-map/offline-orders-map.mjs?v=37',
   '/offline-map/yandex-logo-ru.svg',
 ];
 

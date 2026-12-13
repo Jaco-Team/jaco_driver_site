@@ -126,15 +126,51 @@ function getLabelTheme(value) {
     : 'transparent';
 }
 
-function createMarkerIcon(group, size) {
-  const namespace = 'http://www.w3.org/2000/svg';
+function createMarkerIcon(group, size, globalFontSize) {
   const icon = document.createElement('span');
-  const svg = document.createElementNS(namespace, 'svg');
-  const path = document.createElementNS(namespace, 'path');
 
   icon.className = 'offline-order-marker__icon';
   icon.style.width = `${size}px`;
   icon.style.height = `${size}px`;
+
+  if (Number(group.count) > 1) {
+    const count = document.createElement('span');
+    const statuses = document.createElement('span');
+    const fontSize = Number.isFinite(Number(globalFontSize)) ? Number(globalFontSize) : 16;
+    const colors =
+      Array.isArray(group.statusColors) && group.statusColors.length
+        ? group.statusColors
+        : Array.from({ length: Math.min(Number(group.count), 3) }, () => group.color);
+
+    icon.classList.add('map-marker-icon');
+    count.className = 'map-marker-cluster';
+    count.textContent = Number(group.count) > 99 ? '99+' : String(group.count);
+    count.style.width = `${size}px`;
+    count.style.height = `${size}px`;
+    count.style.minWidth = '0';
+    count.style.minHeight = '0';
+    count.style.fontSize = `${Number(group.count) > 99 ? 9 : Math.min(14, Math.max(12, fontSize - 4))}px`;
+    statuses.className = 'map-marker-statuses';
+    for (const color of colors.slice(0, 3)) {
+      const dot = document.createElement('span');
+      dot.className = 'map-marker-status';
+      dot.style.backgroundColor = safeColor(color);
+      statuses.append(dot);
+    }
+    const hiddenCount = Number(group.count) - Math.min(colors.length, 3);
+    if (hiddenCount > 0) {
+      const overflow = document.createElement('span');
+      overflow.className = 'map-marker-status-overflow';
+      overflow.textContent = `+${hiddenCount}`;
+      statuses.append(overflow);
+    }
+    icon.append(count, statuses);
+    return icon;
+  }
+
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  const path = document.createElementNS(namespace, 'path');
   svg.setAttribute('viewBox', group.isLocation ? '0 0 64 64' : '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   path.setAttribute('fill', safeColor(group.color));
@@ -152,11 +188,13 @@ function createMarkerIcon(group, size) {
 
 function createOrderMarker(group, options, onOrderClick) {
   const marker = document.createElement('button');
-  const details = document.createElement('span');
-  const label = document.createElement('span');
   const scale = getMarkerScale(options.mapScale);
-  const size = (group.isLocation ? 20 : 24) * scale;
-  const icon = createMarkerIcon(group, size);
+  const isGroup = Number(group.count) > 1;
+  const size = isGroup ? Math.round(26 * scale) : (group.isLocation ? 20 : 24) * scale;
+  const icon = createMarkerIcon(group, size, options.globalFontSize);
+  const actionLabel = isGroup
+    ? `Открыть заказы (${group.count})`
+    : `Открыть заказ ${group.idText || `#${group.orderId}`}`;
 
   marker.type = 'button';
   marker.className = 'offline-order-marker';
@@ -164,24 +202,20 @@ function createOrderMarker(group, options, onOrderClick) {
   marker.style.height = `${size}px`;
   marker.setAttribute(
     'aria-label',
-    `Открыть заказ ${group.idText || `#${group.orderId}`} по адресу ${
-      group.address || 'адрес не указан'
-    }`
+    `${actionLabel} по адресу ${group.address || 'адрес не указан'}`
   );
-  details.className = 'offline-order-marker__details';
-  label.className = `offline-order-marker__label offline-order-marker__label--${getLabelTheme(
-    options.theme
-  )}`;
-  label.style.fontSize = `${Number.isFinite(Number(options.globalFontSize)) ? Number(options.globalFontSize) : 16}px`;
-  label.textContent = group.label || group.idText || `#${group.orderId}`;
-  details.append(label);
-  marker.append(icon, details);
-
-  if (Number(group.count) > 1) {
-    const count = document.createElement('span');
-    count.className = 'offline-order-marker__count';
-    count.textContent = String(group.count);
-    details.append(count);
+  marker.append(icon);
+  if (!isGroup) {
+    const details = document.createElement('span');
+    const label = document.createElement('span');
+    details.className = 'offline-order-marker__details';
+    label.className = `offline-order-marker__label offline-order-marker__label--${getLabelTheme(
+      options.theme
+    )}`;
+    label.style.fontSize = `${Number.isFinite(Number(options.globalFontSize)) ? Number(options.globalFontSize) : 16}px`;
+    label.textContent = group.label || group.idText || `#${group.orderId}`;
+    details.append(label);
+    marker.append(details);
   }
 
   marker.addEventListener('click', () => onOrderClick?.(group.orderId));
@@ -542,7 +576,7 @@ async function mount({
 
         const marker = new maplibregl.Marker({
           element: createOrderMarker(group, { theme, mapScale, globalFontSize }, onOrderClick),
-          anchor: group.isLocation ? 'bottom' : 'center',
+          anchor: group.isLocation && Number(group.count) <= 1 ? 'bottom' : 'center',
           subpixelPositioning: true,
         })
           .setLngLat([Number(group.coordinate[1]), Number(group.coordinate[0])])
@@ -667,7 +701,7 @@ async function mount({
   }
 }
 
-globalThis.JacoOfflineOrdersMap = { version: '36', mount };
+globalThis.JacoOfflineOrdersMap = { version: '37', mount };
 globalThis.dispatchEvent(new Event('jaco-offline-orders-map-ready'));
 
 export { mount };

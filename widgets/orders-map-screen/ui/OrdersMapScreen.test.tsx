@@ -126,14 +126,29 @@ vi.mock('@pbe/react-yandex-maps', async () => {
         </div>
       );
     },
-    Placemark: ({ onClick }: { onClick?: () => void }) => {
+    Placemark: ({
+      onClick,
+      options,
+    }: {
+      onClick?: () => void;
+      options?: { zIndex?: number; zIndexHover?: number; zIndexActive?: number };
+    }) => {
       useEffect(() => {
         mocks.placemarkMount();
 
         return () => mocks.placemarkUnmount();
       }, []);
 
-      return <button type="button" data-testid="placemark" onClick={onClick} />;
+      return (
+        <button
+          type="button"
+          data-testid="placemark"
+          data-z-index={options?.zIndex}
+          data-z-index-hover={options?.zIndexHover}
+          data-z-index-active={options?.zIndexActive}
+          onClick={onClick}
+        />
+      );
     },
     TrafficControl: () => <div data-testid="traffic-control" />,
     ZoomControl: () => <div data-testid="zoom-control" />,
@@ -356,6 +371,12 @@ describe('OrdersMapScreen', () => {
     render(<OrdersMapScreen />);
 
     expect(screen.getAllByTestId('placemark')).toHaveLength(3);
+    const home = screen
+      .getAllByTestId('placemark')
+      .find((marker) => marker.hasAttribute('data-z-index'));
+    expect(home).toHaveAttribute('data-z-index', '1000');
+    expect(home).toHaveAttribute('data-z-index-hover', '1000');
+    expect(home).toHaveAttribute('data-z-index-active', '1000');
     expect(mocks.createClass).toHaveBeenCalledWith(
       expect.stringContaining('map-marker-cluster'),
       expect.any(Object)

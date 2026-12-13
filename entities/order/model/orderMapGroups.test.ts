@@ -10,6 +10,85 @@ const order = {
 } as Order;
 
 describe('order map colors', () => {
+  it('groups one house with different entrance coordinates and keeps each order time', () => {
+    const later = {
+      ...order,
+      addr: 'улица Ленина, 1',
+      pd: '',
+      to_time_sec: 600,
+      point_text: '12:10',
+    };
+    const urgent = {
+      ...later,
+      id: 2,
+      pd: '1',
+      xy: { latitude: 53.20006, longitude: 50.10006 },
+      to_time_sec: 300,
+      point_text: '12:05',
+    };
+
+    const groups = groupOrdersByMapLocation([later, urgent]);
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].count).toBe(2);
+    expect(groups[0].orders.map((item) => item.point_text)).toEqual(['12:10', '12:05']);
+    expect(groups[0].representative.id).toBe(2);
+    expect(groups[0].coordinate).toEqual([53.20006, 50.10006]);
+  });
+
+  it.each([
+    'улица Ленина, 2',
+    'улица Ленина, 1А',
+    'улица Ленина, 1 корпус 2',
+    'Самара, улица Ленина, 1',
+  ])('keeps a different complete address separate at identical coordinates: %s', (address) => {
+    expect(
+      groupOrdersByMapLocation([
+        { ...order, addr: 'улица Ленина, 1' },
+        { ...order, id: 2, addr: address },
+      ])
+    ).toHaveLength(2);
+  });
+
+  it('normalizes only address case and whitespace for cached orders', () => {
+    const cached = JSON.parse(
+      JSON.stringify([
+        { ...order, addr: ' УЛИЦА  Ленина ,1 ' },
+        {
+          ...order,
+          id: 2,
+          addr: 'улица Ленина, 1',
+          xy: { latitude: 53.20006, longitude: 50.10006 },
+        },
+      ])
+    );
+
+    expect(groupOrdersByMapLocation(cached)).toHaveLength(1);
+  });
+
+  it('does not group incomplete addresses at different coordinates', () => {
+    expect(
+      groupOrdersByMapLocation([
+        { ...order, addr: 'Адрес не указан' },
+        {
+          ...order,
+          id: 2,
+          addr: 'Адрес не указан',
+          xy: { latitude: 53.20006, longitude: 50.10006 },
+        },
+      ])
+    ).toHaveLength(2);
+  });
+
+  it('does not add an order without valid coordinates to an address group', () => {
+    expect(
+      groupOrdersByMapLocation([
+        { ...order, addr: 'улица Ленина, 1' },
+        { ...order, id: 2, addr: 'улица Ленина, 1', xy: { latitude: Number.NaN, longitude: 50.1 } },
+      ])[0].count
+    ).toBe(1);
+  });
+
   it('uses status color in ordinary order categories', () => {
     expect(getOrderMarkerColor(order)).toBe('#b5e737');
     expect(groupOrdersByMapLocation([order])[0].statusColors).toEqual(['#b5e737']);

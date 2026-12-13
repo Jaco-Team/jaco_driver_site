@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OrdersOfflineMap } from './OrdersOfflineMap';
 import { OFFLINE_MAP_RUNTIME_VERSION } from '@/shared/lib/offline/offlineMapRuntime';
+import { groupOrdersByMapLocation } from '@/entities/order/model/orderMapGroups';
+import type { Order } from '@/entities/order/model/order.types';
 
 vi.mock('./OrdersMapOfflineList', () => ({
   OrdersMapOfflineList: ({
@@ -135,6 +137,46 @@ describe('OrdersOfflineMap runtime', () => {
         expect.objectContaining({ pointId: 'home:53.510000:49.420000' })
       )
     );
+    view.unmount();
+  });
+
+  it('passes one house with different coordinates as a counter with individual status colors', async () => {
+    const handle = createHandle();
+    const mount = vi.fn<NonNullable<Window['JacoOfflineOrdersMap']>['mount']>(async () => handle);
+    window.JacoOfflineOrdersMap = { version: OFFLINE_MAP_RUNTIME_VERSION, mount };
+    const groups = groupOrdersByMapLocation([
+      {
+        id: 1,
+        addr: 'улица Ленина, 1',
+        point_color: '#CC0033',
+        point_text: '12:10',
+        to_time_sec: 600,
+        xy: { latitude: 53.52, longitude: 49.42 },
+      } as Order,
+      {
+        id: 2,
+        addr: 'улица Ленина, 1',
+        point_color: '#42627D',
+        point_text: '12:05',
+        to_time_sec: 300,
+        xy: { latitude: 53.52006, longitude: 49.42006 },
+      } as Order,
+    ]);
+    const view = render(<OrdersOfflineMap {...props} groups={groups} />);
+
+    await waitFor(() =>
+      expect(handle.updateGroups).toHaveBeenCalledWith([
+        expect.objectContaining({
+          count: 2,
+          orderId: 2,
+          label: '',
+          coordinate: [53.52006, 49.42006],
+          statusColors: ['#CC0033', '#42627D'],
+        }),
+      ])
+    );
+    mount.mock.calls[0][0].onOrderClick(2);
+    expect(props.onOpenOrders).toHaveBeenCalledWith(2);
     view.unmount();
   });
 
