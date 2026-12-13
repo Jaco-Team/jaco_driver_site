@@ -176,7 +176,10 @@ describe('offline application assets', () => {
     expect(seenModes.get('/_next/static/css/app.css')).toBe('default');
 
     await ensureOfflineMapAssets();
-    expect(seenModes.get('/offline-map/runtime/maplibre-gl.mjs?v=6.19.0')).toBe('default');
+    expect([...seenModes]).toContainEqual([
+      expect.stringMatching(/^\/offline-map\/runtime\/maplibre-gl\.mjs\?v=\d+\.\d+\.\d+$/),
+      'default',
+    ]);
     expect(seenModes.get('/offline-map/yandex-logo-ru.svg')).toBe('no-store');
     expect(seenModes.get('/list_orders')).toBe('no-store');
   });

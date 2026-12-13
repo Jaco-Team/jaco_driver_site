@@ -14,6 +14,7 @@ import type { MapViewport } from '../model/mapViewport';
 import { useOfflineMapStore } from '@/entities/offline-map/model/offlineMap.store';
 import { OrdersMapCompass } from './OrdersMapCompass';
 import { OrdersMapOfflineList } from './OrdersMapOfflineList';
+import { OrdersMapRasterFilter } from './OrdersMapRasterFilter';
 
 function getErrorText(error: unknown): string {
   devLog('offline_map_open_failed', 'Не удалось открыть офлайн-карту', error);
@@ -197,6 +198,7 @@ export function OrdersOfflineMap({
 
   return (
     <div className="orders-offline-map-stage" data-map-theme={dark ? 'dark' : 'light'}>
+      <OrdersMapRasterFilter />
       <div
         ref={containerRef}
         className="orders-offline-map-stage__map"

@@ -135,6 +135,30 @@ const order = {
 };
 
 describe('offline marker coordinate anchors', () => {
+  it('shares the night palette between online ground tiles and the offline canvas only', () => {
+    document.body.innerHTML = `
+      <div class="orders-map-stage__online-map" data-map-theme="dark">
+        <div class="ymaps-2-1-79-ground-pane" id="online-ground"></div>
+        <div class="order-map-marker" id="online-marker"></div>
+      </div>
+      <div class="orders-offline-map-stage" data-map-theme="dark">
+        <canvas class="maplibregl-canvas" id="offline-ground"></canvas>
+        <div class="offline-order-marker" id="offline-marker"></div>
+      </div>`;
+    const filter = (id) => getComputedStyle(document.getElementById(id)).filter;
+
+    expect(filter('online-ground')).toMatch(/^url\(["']#orders-map-dark-palette["']\)$/);
+    expect(filter('offline-ground')).toBe(filter('online-ground'));
+    expect(filter('online-marker')).not.toContain('orders-map-dark-palette');
+    expect(filter('offline-marker')).not.toContain('orders-map-dark-palette');
+
+    document.querySelectorAll('[data-map-theme]').forEach((stage) => {
+      stage.dataset.mapTheme = 'light';
+    });
+    expect(filter('online-ground')).not.toContain('orders-map-dark-palette');
+    expect(filter('offline-ground')).not.toContain('orders-map-dark-palette');
+  });
+
   it('keeps the cafe above order markers after refreshing orders', async () => {
     const onHomeClick = vi.fn();
     const { markers, handle, onOrderClick } = await openMap([order], { onHomeClick });
