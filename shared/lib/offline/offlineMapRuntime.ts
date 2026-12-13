@@ -48,7 +48,7 @@ declare global {
   }
 }
 
-export const OFFLINE_MAP_RUNTIME_VERSION = '37';
+export const OFFLINE_MAP_RUNTIME_VERSION = '38';
 export const OFFLINE_MAP_RUNTIME_URL = `/offline-map/offline-orders-map.mjs?v=${OFFLINE_MAP_RUNTIME_VERSION}`;
 const SCRIPT_ID = 'jaco-offline-orders-map-runtime';
 let runtimePromise: Promise<OfflineMapRuntime> | null = null;

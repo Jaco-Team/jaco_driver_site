@@ -16,6 +16,7 @@ import LocationOnIcon from '@mui/icons-material/LocationOn';
 import LocationOffIcon from '@mui/icons-material/LocationOff';
 import PinDropIcon from '@mui/icons-material/PinDrop';
 import CachedIcon from '@mui/icons-material/Cached';
+import { OrdersMapRasterFilter } from './OrdersMapRasterFilter';
 
 import { useHeaderStore } from '@/features/header/model/header.store';
 import { normalizeBooleanSetting, useSettingsStore } from '@/entities/settings';
@@ -908,6 +909,8 @@ export function OrdersMapScreen() {
   return (
     <>
       <OrdersFilterSheet />
+
+      <OrdersMapRasterFilter />
 
       {orders.home ? (
         <div className="orders-map-stage">
