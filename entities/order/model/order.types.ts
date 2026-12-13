@@ -27,6 +27,7 @@ export interface Order {
   id_text?: string;
   number?: string;
   addr?: string;
+  house_group_key?: string | null;
   fake_dom?: OrderFlag;
   need_time?: string;
   time_start_order?: string;

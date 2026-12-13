@@ -475,6 +475,39 @@ describe('orders store actions', () => {
     expect(useOrdersStore.getState().isOpenOrderMap).toBe(true);
   });
 
+  it('opens the whole house group while keeping another house out of the selection', () => {
+    useOrdersStore.setState({
+      orders: [
+        {
+          id: 1,
+          addr: 'улица Ленина, 1',
+          house_group_key: 'house-1',
+          pd: '1',
+          xy: { latitude: 53.2, longitude: 50.1 },
+        } as any,
+        {
+          id: 2,
+          addr: 'улица Ленина, 1',
+          house_group_key: 'house-1',
+          pd: '',
+          xy: { latitude: 53.20006, longitude: 50.10006 },
+        } as any,
+        {
+          id: 3,
+          addr: 'улица Ленина, 1',
+          house_group_key: 'another-settlement',
+          xy: { latitude: 53.2, longitude: 50.1 },
+        } as any,
+      ],
+      showOrders: [],
+      isOpenOrderMap: false,
+    });
+
+    useOrdersStore.getState().showOrdersMap(1);
+
+    expect(useOrdersStore.getState().showOrders.map((item) => item.id)).toEqual([1, 2]);
+  });
+
   it('keeps cached orders and skips the error modal on a network failure', async () => {
     const cached = { id: 42, drink_list: [], pd: '', et: '', kv: '', comment: 'cached' } as any;
     useOrdersStore.setState({

@@ -53,6 +53,13 @@ export function getOrderMapLocationKey(order: Order): string | null {
     return null;
   }
 
+  const houseKey = typeof order.house_group_key === 'string' ? order.house_group_key.trim() : '';
+
+  // Only the backend can confirm the locality and house behind an address label.
+  if (houseKey) {
+    return `house:${houseKey}`;
+  }
+
   return coordinate.map((value) => value.toFixed(MAP_LOCATION_PRECISION)).join(':');
 }
 
@@ -79,6 +86,7 @@ export function groupOrdersByMapLocation(
 
       if (getOrderUrgency(order) < getOrderUrgency(existing.representative)) {
         existing.representative = order;
+        existing.coordinate = coordinate;
       }
 
       existing.statusColors.push(color);
