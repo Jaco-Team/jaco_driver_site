@@ -148,6 +148,7 @@ describe('OrdersOfflineMap runtime', () => {
       {
         id: 1,
         addr: 'улица Ленина, 1',
+        house_group_key: 'house-1',
         point_color: '#CC0033',
         point_text: '12:10',
         to_time_sec: 600,
@@ -156,6 +157,7 @@ describe('OrdersOfflineMap runtime', () => {
       {
         id: 2,
         addr: 'улица Ленина, 1',
+        house_group_key: 'house-1',
         point_color: '#42627D',
         point_text: '12:05',
         to_time_sec: 300,

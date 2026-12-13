@@ -53,19 +53,11 @@ export function getOrderMapLocationKey(order: Order): string | null {
     return null;
   }
 
-  const address =
-    typeof order.addr === 'string'
-      ? order.addr
-          .trim()
-          .replace(/\s+/g, ' ')
-          .replace(/\s*,\s*/g, ', ')
-          .toLowerCase()
-      : '';
+  const houseKey = typeof order.house_group_key === 'string' ? order.house_group_key.trim() : '';
 
-  // addr is the backend's street + house, without entrance/floor/apartment.
-  // Incomplete addresses retain coordinate grouping for existing cached orders.
-  if (/^.+,\s*\d[^,]*$/.test(address)) {
-    return `address:${address}`;
+  // Only the backend can confirm the locality and house behind an address label.
+  if (houseKey) {
+    return `house:${houseKey}`;
   }
 
   return coordinate.map((value) => value.toFixed(MAP_LOCATION_PRECISION)).join(':');

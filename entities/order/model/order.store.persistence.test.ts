@@ -84,6 +84,37 @@ async function reloadOrdersStore() {
 }
 
 describe('orders store persistence with real browser storage', () => {
+  it('restores house keys and selects one house without orders from another settlement', async () => {
+    const orders = [
+      {
+        ...order(1, 'Собран'),
+        addr: 'улица Ленина, 1',
+        house_group_key: 'house-1',
+        xy: { latitude: 53.2, longitude: 50.1 },
+      },
+      {
+        ...order(2, 'Собран'),
+        addr: 'улица Ленина, 1',
+        house_group_key: 'house-1',
+        xy: { latitude: 53.20006, longitude: 50.10006 },
+      },
+      {
+        ...order(3, 'Собран'),
+        addr: 'улица Ленина, 1',
+        house_group_key: 'another-settlement',
+        xy: { latitude: 53.2, longitude: 50.1 },
+      },
+    ];
+    writeOfflineCache({
+      orders: snapshot({ orders, sourceOrders: orders, ordersByContext: { '12:1': orders } }),
+    });
+    const store = await reloadOrdersStore();
+
+    store.getState().showOrdersMap(1);
+
+    expect(store.getState().showOrders.map(({ id }) => id)).toEqual([1, 2]);
+  });
+
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();

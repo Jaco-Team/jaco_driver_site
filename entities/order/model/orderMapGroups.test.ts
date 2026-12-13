@@ -14,6 +14,7 @@ describe('order map colors', () => {
     const later = {
       ...order,
       addr: 'улица Ленина, 1',
+      house_group_key: 'samara:lenina:1',
       pd: '',
       to_time_sec: 600,
       point_text: '12:10',
@@ -44,20 +45,21 @@ describe('order map colors', () => {
   ])('keeps a different complete address separate at identical coordinates: %s', (address) => {
     expect(
       groupOrdersByMapLocation([
-        { ...order, addr: 'улица Ленина, 1' },
-        { ...order, id: 2, addr: address },
+        { ...order, addr: 'улица Ленина, 1', house_group_key: 'house-1' },
+        { ...order, id: 2, addr: address, house_group_key: 'another-house' },
       ])
     ).toHaveLength(2);
   });
 
-  it('normalizes only address case and whitespace for cached orders', () => {
+  it('keeps the backend house key after caching regardless of the displayed address', () => {
     const cached = JSON.parse(
       JSON.stringify([
-        { ...order, addr: ' УЛИЦА  Ленина ,1 ' },
+        { ...order, addr: ' УЛИЦА  Ленина ,1 ', house_group_key: 'house-1' },
         {
           ...order,
           id: 2,
           addr: 'улица Ленина, 1',
+          house_group_key: 'house-1',
           xy: { latitude: 53.20006, longitude: 50.10006 },
         },
       ])
@@ -66,18 +68,39 @@ describe('order map colors', () => {
     expect(groupOrdersByMapLocation(cached)).toHaveLength(1);
   });
 
-  it('does not group incomplete addresses at different coordinates', () => {
+  it.each(['Адрес не указан', 'улица Ленина, 1'])(
+    'keeps unverified addresses at different coordinates separate: %s',
+    (addr) => {
+      expect(
+        groupOrdersByMapLocation([
+          { ...order, addr },
+          {
+            ...order,
+            id: 2,
+            addr,
+            xy: { latitude: 53.20006, longitude: 50.10006 },
+          },
+        ])
+      ).toHaveLength(2);
+    }
+  );
+
+  it('does not merge identical labels from different settlements, even at the same coordinate', () => {
     expect(
       groupOrdersByMapLocation([
-        { ...order, addr: 'Адрес не указан' },
-        {
-          ...order,
-          id: 2,
-          addr: 'Адрес не указан',
-          xy: { latitude: 53.20006, longitude: 50.10006 },
-        },
+        { ...order, addr: 'улица Ленина, 1', house_group_key: 'samara:lenina:1' },
+        { ...order, id: 2, addr: 'улица Ленина, 1', house_group_key: 'socgorod:lenina:1' },
       ])
     ).toHaveLength(2);
+  });
+
+  it('retains coordinate grouping for old data without a valid backend key', () => {
+    expect(
+      groupOrdersByMapLocation([
+        { ...order, addr: 'улица Ленина, 1' },
+        { ...order, id: 2, addr: 'Другая строка', house_group_key: '  ' },
+      ])[0].count
+    ).toBe(2);
   });
 
   it('does not add an order without valid coordinates to an address group', () => {
