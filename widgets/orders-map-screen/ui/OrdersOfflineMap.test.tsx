@@ -174,9 +174,11 @@ describe('OrdersOfflineMap runtime', () => {
           count: 2,
           orderId: 2,
           orderIds: [1, 2],
-          label: '',
+          times: [
+            { label: '12:05 · пд. 6', color: '#42627D' },
+            { label: '12:10 · пд. 7', color: '#CC0033' },
+          ],
           coordinate: [53.52006, 49.42006],
-          statusColors: ['#CC0033', '#42627D'],
         }),
       ])
     );
@@ -195,12 +197,26 @@ describe('OrdersOfflineMap runtime', () => {
         })
       );
     };
+    act(() =>
+      onViewportChange({
+        bounds: [
+          [53.518, 49.418],
+          [53.522, 49.422],
+        ],
+        center: [53.52, 49.42],
+        zoom: 17,
+      })
+    );
+    expect(handle.updateGroups).toHaveBeenLastCalledWith([
+      expect.objectContaining({ labelPosition: 'above', count: 2 }),
+    ]);
     zoomTo(18);
     expect(handle.updateGroups).toHaveBeenLastCalledWith([
       expect.objectContaining({
         count: 1,
         orderIds: [1],
         label: '12:10',
+        times: [],
         labelPosition: 'left',
         coordinate: [53.52, 49.42],
       }),
@@ -218,7 +234,11 @@ describe('OrdersOfflineMap runtime', () => {
     expect(handle.updateGroups).not.toHaveBeenCalled();
     zoomTo(17.9);
     expect(handle.updateGroups).toHaveBeenCalledWith([
-      expect.objectContaining({ count: 2, orderIds: [1, 2] }),
+      expect.objectContaining({
+        count: 2,
+        orderIds: [1, 2],
+        times: expect.arrayContaining([expect.objectContaining({ label: '12:10 · пд. 7' })]),
+      }),
     ]);
     expect(mount).toHaveBeenCalledOnce();
     expect(handle.destroy).not.toHaveBeenCalled();

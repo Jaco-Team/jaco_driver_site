@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Order } from './order.types';
 import {
+  getGroupedMarkerTimes,
   getOrderMarkerColor,
   groupOrdersByMapLocation,
   splitGroupsByEntrance,
@@ -87,6 +88,47 @@ describe('order map entrances', () => {
   it('keeps matching entrance numbers of different localities separate', () => {
     const houses = groupOrdersByMapLocation([first, { ...first, id: 2, house_group_key: 'other' }]);
     expect(splitGroupsByEntrance(houses)).toHaveLength(2);
+  });
+});
+
+describe('grouped marker times', () => {
+  it('keeps times and driver colors together, including overdue and repeated values', () => {
+    const orders = [
+      { ...order, pd: '7', point_text: '20:18 (74 мин.)', to_time_sec: 4440 },
+      { ...order, id: 2, pd: '06', color: 'blue', point_text: '-3 мин.', to_time_sec: -180 },
+      { ...order, id: 3, pd: '6', color: 'green', point_text: '-3 мин.', to_time_sec: -180 },
+      { ...order, id: 4, pd: '', point_text: '80 мин.', to_time_sec: 4800 },
+    ];
+    const [house] = groupOrdersByMapLocation(orders, true);
+    expect(getGroupedMarkerTimes(house)).toEqual([
+      { label: '-3 мин. · пд. 6', color: 'blue' },
+      { label: '-3 мин. · пд. 6', color: 'green' },
+      { label: '20:18 (74 мин.) · пд. 7', color: order.color },
+    ]);
+    expect(house.orders).toEqual(orders);
+    const entrances = splitGroupsByEntrance([house]);
+    expect(getGroupedMarkerTimes(entrances[0])).toEqual([]);
+    expect(getGroupedMarkerTimes(entrances[1]).map((row) => row.label)).toEqual([
+      '-3 мин.',
+      '-3 мин.',
+    ]);
+  });
+
+  it('uses the saved time or order number when the map text is missing', () => {
+    const [house] = groupOrdersByMapLocation([
+      { ...order, point_text: ' ', to_time: '00:12' },
+      { ...order, id: 2 },
+    ]);
+    expect(getGroupedMarkerTimes(house).map((row) => row.label)).toEqual(['00:12', '#2']);
+  });
+
+  it('moves a grouped time caption away from an adjacent entrance', () => {
+    const house = { ...order, house_group_key: 'h', pd: '6' };
+    const nearby = { ...house, id: 3, pd: '7', xy: { latitude: 53.2, longitude: 50.1005 } };
+    const markers = splitGroupsByEntrance(
+      groupOrdersByMapLocation([house, { ...house, id: 2 }, nearby])
+    );
+    expect(markers[0]).toMatchObject({ count: 2, labelPosition: 'left' });
   });
 });
 

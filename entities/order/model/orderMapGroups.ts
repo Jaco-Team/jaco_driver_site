@@ -1,9 +1,10 @@
 import type { Order } from './order.types';
 
 const MAP_LOCATION_PRECISION = 5;
+const MAX_MARKER_TIMES = 3;
 const DEFAULT_MARKER_COLOR = 'blue';
 export const ENTRANCE_ZOOM = 18;
-// Space for the largest counter and its status dots at the same map point.
+// Leave room for multiline captions at coincident entrances.
 const SHARED_POINT_SPACING = 56;
 
 function getOrderCoordinate(order: Order): [number, number] | null {
@@ -126,14 +127,37 @@ export function groupOrdersByMapLocation(
   );
 }
 
-function entranceKey(order: Order, coordinate: [number, number]): string {
+function entranceNumber(order: Order): string {
   const entrance = String(order.pd ?? '')
     .trim()
     .toLowerCase()
     .replace(/^0+(?=\d)/, '');
-  return entrance && entrance !== '0' && entrance !== '-'
-    ? `pd:${entrance}`
-    : `xy:${coordinateKey(coordinate)}`;
+  return entrance !== '0' && entrance !== '-' ? entrance : '';
+}
+
+function entranceKey(order: Order, coordinate: [number, number]): string {
+  const entrance = entranceNumber(order);
+  return entrance ? `pd:${entrance}` : `xy:${coordinateKey(coordinate)}`;
+}
+
+export function getGroupedMarkerTimes(group: OrderMapGroup) {
+  if (group.count < 2) return [];
+
+  // Use the drawer's order without changing the order IDs or detaching their colors.
+  const entries = group.orders.map((order, index) => ({
+    order,
+    color: group.statusColors[index],
+    entrance: entranceNumber(order),
+  }));
+  const showEntrance = entries.some(({ entrance }) => entrance !== entries[0].entrance);
+  return entries
+    .sort((a, b) => getOrderUrgency(a.order) - getOrderUrgency(b.order))
+    .slice(0, MAX_MARKER_TIMES)
+    .map(({ order, color, entrance }) => {
+      const time = String(order.point_text ?? '').trim() || order.to_time || order.need_time;
+      const label = time || order.id_text || `#${order.id}`;
+      return { color, label: showEntrance && entrance ? `${label} · пд. ${entrance}` : label };
+    });
 }
 
 // A time label extends to the right of its pin. At the first close zoom it
@@ -142,13 +166,14 @@ function placeEntranceLabels(entrances: OrderMapGroup[]) {
   const pixelsPerDegree = (256 * 2 ** ENTRANCE_ZOOM) / 360;
   const westToEast = [...entrances].sort((a, b) => a.coordinate[1] - b.coordinate[1]);
   westToEast.forEach((group, index) => {
-    if (group.count > 1) return;
     const [lat, lon] = group.coordinate;
     const latitudeScale = Math.cos((lat * Math.PI) / 180);
+    const captionHeight = group.count > 1 ? 64 : 44;
+    const captionWidth = group.count > 1 ? 260 : 200;
     const nearby = westToEast.filter(
       ({ coordinate: [otherLat, otherLon] }) =>
-        Math.abs(otherLat - lat) * pixelsPerDegree < 44 * latitudeScale &&
-        Math.abs(otherLon - lon) * pixelsPerDegree < 200
+        Math.abs(otherLat - lat) * pixelsPerDegree < captionHeight * latitudeScale &&
+        Math.abs(otherLon - lon) * pixelsPerDegree < captionWidth
     );
     if (!nearby.some(({ coordinate }) => coordinate[1] > lon)) return;
     group.labelPosition = nearby.some(({ coordinate }) => coordinate[1] < lon)
@@ -185,8 +210,9 @@ export function splitGroupsByEntrance(houses: OrderMapGroup[]): OrderMapGroup[] 
   for (const neighbors of positions.values()) {
     if (neighbors.length < 2) continue;
     neighbors.sort((a, b) => groups[a].key.localeCompare(groups[b].key, 'ru', { numeric: true }));
+    const spacing = neighbors.some((index) => groups[index].count >= 3) ? 76 : SHARED_POINT_SPACING;
     neighbors.forEach((index, row) => {
-      const offsetY = (row - (neighbors.length - 1) / 2) * SHARED_POINT_SPACING;
+      const offsetY = (row - (neighbors.length - 1) / 2) * spacing;
       groups[index] = { ...groups[index], offsetY };
     });
   }

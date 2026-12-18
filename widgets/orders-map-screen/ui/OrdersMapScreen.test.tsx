@@ -254,6 +254,7 @@ describe('OrdersMapScreen', () => {
     mocks.isOnline = true;
     mocks.headerState.night_map = false;
     mocks.headerState.darkTheme = false;
+    mocks.headerState.theme = 'white';
     mocks.settingsState.settings.map_hints = 1;
     mocks.settingsState.settings.ai_recommend = 0;
     delete (window as { ymaps?: unknown }).ymaps;
@@ -395,7 +396,34 @@ describe('OrdersMapScreen', () => {
       .map(([template]) => String(template))
       .filter((template) => template.includes('map-marker-cluster'));
     expect(groupedTemplates).not.toHaveLength(0);
-    expect(groupedTemplates.every((template) => !template.includes('span_text_'))).toBe(true);
+    for (const template of groupedTemplates) {
+      expect(template).toContain('map-marker-times');
+      expect(template).toContain('Первый');
+      expect(template).toContain('Второй');
+      expect(template).not.toContain('Третий');
+    }
+  });
+
+  it('refreshes both time rows of a grouped classic marker even when only the later order changes', () => {
+    mocks.headerState.theme = 'classic';
+    const xy = { latitude: 55.7, longitude: 37.6 };
+    const first = { id: 1, pd: '7', point_text: '20:12 (68 мин.)', to_time_sec: 4080, xy };
+    const second = { id: 2, pd: '6', point_text: '20:18 (74 мин.)', to_time_sec: 4440, xy };
+    mocks.orderState.orders = [second, first];
+    const { rerender } = render(<OrdersMapScreen />);
+    const initialMounts = mocks.placemarkMount.mock.calls.length;
+    expect(mocks.createClass).toHaveBeenCalledWith(
+      expect.stringMatching(/20:12 \(68 мин.\) · пд. 7.*20:18 \(74 мин.\) · пд. 6/),
+      expect.any(Object)
+    );
+    mocks.createClass.mockClear();
+    mocks.orderState.orders = [{ ...second, point_text: '73 мин. <img>' }, first];
+    rerender(<OrdersMapScreen />);
+    expect(mocks.placemarkMount).toHaveBeenCalledTimes(initialMounts + 1);
+    expect(mocks.createClass).toHaveBeenCalledWith(
+      expect.stringContaining('73 мин. &lt;img&gt;'),
+      expect.any(Object)
+    );
   });
 
   it('splits the house on zoom, follows order refreshes and opens only the visible marker', () => {

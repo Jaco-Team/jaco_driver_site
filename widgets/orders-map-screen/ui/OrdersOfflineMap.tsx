@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { HomeLocation } from '@/entities/order/model/order.types';
 import {
   ENTRANCE_ZOOM,
+  getGroupedMarkerTimes,
   splitGroupsByEntrance,
   type OrderMapGroup,
 } from '@/entities/order/model/orderMapGroups';
@@ -14,7 +15,7 @@ import {
   type OfflineMapHandle,
   type OfflineRuntimeGroup,
 } from '@/shared/lib/offline/offlineMapRuntime';
-import type { MapViewport } from '../model/mapViewport';
+import { positionGroupedTimes, type MapViewport } from '../model/mapViewport';
 import { useOfflineMapStore } from '@/entities/offline-map/model/offlineMap.store';
 import { OrdersMapCompass } from './OrdersMapCompass';
 import { OrdersMapOfflineList } from './OrdersMapOfflineList';
@@ -72,9 +73,13 @@ export function OrdersOfflineMap({
   );
   const [viewport, setViewport] = useState<MapViewport | null>(null);
   const showEntrances = (viewport?.zoom ?? 0) >= ENTRANCE_ZOOM;
-  const groups = useMemo(
+  const markerGroups = useMemo(
     () => (showEntrances ? splitGroupsByEntrance(houseGroups) : houseGroups),
     [houseGroups, showEntrances]
+  );
+  const groups = useMemo(
+    () => positionGroupedTimes(markerGroups, viewport),
+    [markerGroups, viewport]
   );
   const runtimeGroups = useMemo<OfflineRuntimeGroup[]>(
     () =>
@@ -88,13 +93,14 @@ export function OrdersOfflineMap({
         idText: group.representative.id_text || `#${group.representative.id}`,
         address: group.representative.addr || '',
         label:
-          group.count > 1
-            ? ''
-            : group.representative.point_text ||
-              group.representative.id_text ||
-              `#${group.representative.id}`,
+          group.representative.point_text ||
+          group.representative.id_text ||
+          `#${group.representative.id}`,
         color: sanitizeCssColor(group.statusColors[0]),
-        statusColors: group.statusColors.map((color) => sanitizeCssColor(color)),
+        times: getGroupedMarkerTimes(group).map(({ label, color }) => ({
+          label,
+          color: sanitizeCssColor(color),
+        })),
         count: group.count,
         isLocation: Boolean(group.representative.close_time_),
       })),

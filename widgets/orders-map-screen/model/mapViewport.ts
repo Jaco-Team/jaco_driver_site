@@ -9,6 +9,32 @@ export interface MapViewport {
   zoom: number;
 }
 
+// Both renderers report Yandex zoom. Reserve space for the zoom slider on the right.
+export function positionGroupedTimes(groups: OrderMapGroup[], viewport: MapViewport | null) {
+  if (!viewport || !groups.some((group) => group.count > 1)) return groups;
+  const [[south, west], [north, east]] = viewport.bounds;
+  const pixelsPerDegree = (256 * 2 ** viewport.zoom) / 360;
+  return groups.map((group): OrderMapGroup => {
+    if (
+      group.count < 2 ||
+      group.labelPosition ||
+      !isInsideBounds(group.coordinate, viewport.bounds)
+    ) {
+      return group;
+    }
+    const [lat, lon] = group.coordinate;
+    const left = (lon - west) * pixelsPerDegree;
+    const right = (east - lon) * pixelsPerDegree - 56;
+    if (right >= 250 || left < 120) return group;
+    if (left >= 250 || right < 100) return { ...group, labelPosition: 'left' };
+
+    // On a narrow screen center the caption over the pin, or below it near the top.
+    const nearTop = north - lat < (north - south) * 0.2;
+    const below = group.offsetY ? group.offsetY > 0 : nearTop;
+    return { ...group, labelPosition: below ? 'below' : 'above' };
+  });
+}
+
 export interface MapEdgeIndicator {
   sector: number;
   angle: number;
