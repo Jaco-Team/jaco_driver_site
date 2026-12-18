@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 import { usePathname, useRouter } from 'next/navigation';
 
@@ -14,6 +14,15 @@ import { devLog } from '@/shared/lib/devLog';
 import type { UseAppHeaderResult } from './useAppHeader.type';
 
 type RouteTitles = Record<string, string>;
+
+const POSITION_SYNC_INTERVAL_MS = 120 * 1000;
+let lastHeaderPosSyncAt = 0;
+let lastHeaderPosSyncToken = '';
+
+export function resetHeaderPositionSyncThrottleForTests(): void {
+  lastHeaderPosSyncAt = 0;
+  lastHeaderPosSyncToken = '';
+}
 
 export function resolvePageTitle(
   pathname: string,
@@ -31,6 +40,8 @@ export function useAppHeader(routeTitles: RouteTitles): UseAppHeaderResult {
 
   const getMySetting = useSettingsStore((state) => state.getMySetting);
   const selectedPointId = useSettingsStore((state) => state.pointId);
+  const settingsSynced = useSettingsStore((state) => state.settingsSynced);
+  const [attemptedSettingsToken, setAttemptedSettingsToken] = useState<string | null>(null);
 
   const [
     activePageRU,
@@ -81,33 +92,31 @@ export function useAppHeader(routeTitles: RouteTitles): UseAppHeaderResult {
       return;
     }
 
-    void (async () => {
-      let pointId: string | number | null | undefined;
+    let cancelled = false;
 
+    void (async () => {
       try {
-        const settings = await getMySetting(sessionToken, true);
-        applySettings(settings);
-        pointId = settings?.point_id;
+        const settings = await getMySetting(sessionToken);
+        if (!cancelled) {
+          applySettings(settings);
+        }
       } catch (error) {
         devLog('header_settings_load_failed', 'Header settings load failed', error);
+      } finally {
+        if (!cancelled) {
+          setAttemptedSettingsToken(sessionToken);
+        }
       }
 
-      await Promise.allSettled([
-        getStat(sessionToken, pointId),
-        getMyAvgTime(sessionToken, pointId),
-        Promise.resolve(myCurrentLocation({ silent: true })),
-      ]);
+      if (!cancelled) {
+        await Promise.resolve(myCurrentLocation({ silent: true }));
+      }
     })();
-  }, [
-    applySettings,
-    getMyAvgTime,
-    getMySetting,
-    getStat,
-    myCurrentLocation,
-    session?.isAuth,
-    sessionToken,
-    isOnline,
-  ]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applySettings, getMySetting, myCurrentLocation, session?.isAuth, sessionToken, isOnline]);
 
   useEffect(() => {
     if (session?.isAuth !== true) return;
@@ -123,8 +132,11 @@ export function useAppHeader(routeTitles: RouteTitles): UseAppHeaderResult {
     return () => window.removeEventListener('focus', refreshTheme);
   }, [applySettings, getMySetting, session?.isAuth, sessionToken]);
 
+  const settingsAttempted = session?.isAuth === true && attemptedSettingsToken === sessionToken;
+  const isPointResolved = selectedPointId !== null || settingsSynced || settingsAttempted;
+
   useEffect(() => {
-    if (session?.isAuth !== true) {
+    if (session?.isAuth !== true || !isPointResolved) {
       return;
     }
 
@@ -135,19 +147,37 @@ export function useAppHeader(routeTitles: RouteTitles): UseAppHeaderResult {
     void getMyAvgTime(sessionToken, selectedPointId).catch((error) => {
       devLog('header_avg_time_load_failed', 'Header average time load failed', error);
     });
-  }, [getMyAvgTime, getStat, selectedPointId, session?.isAuth, sessionToken]);
+  }, [
+    getMyAvgTime,
+    getStat,
+    isOnline,
+    isPointResolved,
+    selectedPointId,
+    session?.isAuth,
+    sessionToken,
+  ]);
 
   useEffect(() => {
     if (session?.isAuth !== true) {
       return;
     }
 
-    checkMyPos();
+    const now = Date.now();
+    if (
+      lastHeaderPosSyncToken !== sessionToken ||
+      now - lastHeaderPosSyncAt >= POSITION_SYNC_INTERVAL_MS
+    ) {
+      lastHeaderPosSyncToken = sessionToken;
+      lastHeaderPosSyncAt = now;
+      checkMyPos();
+    }
 
     const intervalId = window.setInterval(() => {
+      lastHeaderPosSyncToken = sessionToken;
+      lastHeaderPosSyncAt = Date.now();
       checkMyPos();
       void getMyAvgTime(sessionToken);
-    }, 120 * 1000);
+    }, POSITION_SYNC_INTERVAL_MS);
 
     return () => {
       window.clearInterval(intervalId);
