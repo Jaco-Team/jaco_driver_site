@@ -135,13 +135,7 @@ function createMarkerIcon(group, size, globalFontSize) {
 
   if (Number(group.count) > 1) {
     const count = document.createElement('span');
-    const statuses = document.createElement('span');
     const fontSize = Number.isFinite(Number(globalFontSize)) ? Number(globalFontSize) : 16;
-    const colors =
-      Array.isArray(group.statusColors) && group.statusColors.length
-        ? group.statusColors
-        : Array.from({ length: Math.min(Number(group.count), 3) }, () => group.color);
-
     icon.classList.add('map-marker-icon');
     count.className = 'map-marker-cluster';
     count.textContent = Number(group.count) > 99 ? '99+' : String(group.count);
@@ -150,21 +144,14 @@ function createMarkerIcon(group, size, globalFontSize) {
     count.style.minWidth = '0';
     count.style.minHeight = '0';
     count.style.fontSize = `${Number(group.count) > 99 ? 9 : Math.min(14, Math.max(12, fontSize - 4))}px`;
-    statuses.className = 'map-marker-statuses';
-    for (const color of colors.slice(0, 3)) {
-      const dot = document.createElement('span');
-      dot.className = 'map-marker-status';
-      dot.style.backgroundColor = safeColor(color);
-      statuses.append(dot);
-    }
-    const hiddenCount = Number(group.count) - Math.min(colors.length, 3);
+    icon.append(count);
+    const hiddenCount = Number(group.count) - group.times.length;
     if (hiddenCount > 0) {
       const overflow = document.createElement('span');
       overflow.className = 'map-marker-status-overflow';
       overflow.textContent = `+${hiddenCount}`;
-      statuses.append(overflow);
+      icon.append(overflow);
     }
-    icon.append(count, statuses);
     return icon;
   }
 
@@ -192,6 +179,7 @@ function createOrderMarker(group, options, onOrderClick) {
   const isGroup = Number(group.count) > 1;
   const size = isGroup ? Math.round(26 * scale) : (group.isLocation ? 20 : 24) * scale;
   const icon = createMarkerIcon(group, size, options.globalFontSize);
+  const timeLabels = isGroup ? group.times.map(({ label }) => label).join(', ') : '';
   const actionLabel = isGroup
     ? `Открыть заказы (${group.count})`
     : `Открыть заказ ${group.idText || `#${group.orderId}`}`;
@@ -202,22 +190,33 @@ function createOrderMarker(group, options, onOrderClick) {
   marker.style.height = `${size}px`;
   marker.setAttribute(
     'aria-label',
-    `${actionLabel} по адресу ${group.address || 'адрес не указан'}`
+    `${actionLabel} по адресу ${group.address || 'адрес не указан'}${timeLabels ? `, ${timeLabels}` : ''}`
   );
   marker.append(icon);
-  if (!isGroup) {
-    const details = document.createElement('span');
-    const label = document.createElement('span');
-    details.className = 'offline-order-marker__details';
-    if (group.labelPosition) details.classList.add(`map-caption-${group.labelPosition}`);
-    label.className = `offline-order-marker__label offline-order-marker__label--${getLabelTheme(
-      options.theme
-    )}`;
-    label.style.fontSize = `${Number.isFinite(Number(options.globalFontSize)) ? Number(options.globalFontSize) : 16}px`;
+  const details = document.createElement('span');
+  const label = document.createElement('span');
+  details.className = 'offline-order-marker__details';
+  if (group.labelPosition) details.classList.add(`map-caption-${group.labelPosition}`);
+  label.className = `offline-order-marker__label offline-order-marker__label--${getLabelTheme(
+    options.theme
+  )}`;
+  label.style.fontSize = `${Number.isFinite(Number(options.globalFontSize)) ? Number(options.globalFontSize) : 16}px`;
+  if (isGroup) {
+    label.classList.add('map-marker-times');
+    for (const time of group.times) {
+      const row = document.createElement('span');
+      const dot = document.createElement('span');
+      row.className = 'map-marker-time';
+      dot.className = 'map-marker-status';
+      dot.style.backgroundColor = safeColor(time.color);
+      row.append(dot, time.label);
+      label.append(row);
+    }
+  } else {
     label.textContent = group.label || group.idText || `#${group.orderId}`;
-    details.append(label);
-    marker.append(details);
   }
+  details.append(label);
+  marker.append(details);
 
   marker.addEventListener('click', () => onOrderClick?.(group.orderIds));
 
@@ -712,7 +711,7 @@ async function mount({
   }
 }
 
-globalThis.JacoOfflineOrdersMap = { version: '39', mount };
+globalThis.JacoOfflineOrdersMap = { version: '40', mount };
 globalThis.dispatchEvent(new Event('jaco-offline-orders-map-ready'));
 
 export { mount };

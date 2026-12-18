@@ -9,7 +9,7 @@ export interface OfflineRuntimeGroup {
   address: string;
   label: string;
   color: string;
-  statusColors?: string[];
+  times: { label: string; color: string }[];
   count: number;
   isLocation: boolean;
 }
@@ -53,7 +53,7 @@ declare global {
   }
 }
 
-export const OFFLINE_MAP_RUNTIME_VERSION = '39';
+export const OFFLINE_MAP_RUNTIME_VERSION = '40';
 export const OFFLINE_MAP_RUNTIME_URL = `/offline-map/offline-orders-map.mjs?v=${OFFLINE_MAP_RUNTIME_VERSION}`;
 const SCRIPT_ID = 'jaco-offline-orders-map-runtime';
 let runtimePromise: Promise<OfflineMapRuntime> | null = null;

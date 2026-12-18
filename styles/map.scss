@@ -325,36 +325,44 @@
   line-height: 1;
 }
 
-.map-marker-statuses {
+.map-marker-status-overflow {
   position: absolute;
   left: 50%;
   bottom: -16px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 9px;
+  min-width: 10px;
   padding: 2px 4px;
   border: 1px solid rgba(66, 98, 125, 0.72);
   border-radius: 999px;
   background: #e9eef3;
   box-shadow: 0 3px 8px rgba(31, 43, 54, 0.18);
   transform: translateX(-50%);
+  text-align: center;
+  @include font_custom(0.56rem, 800, #42627d);
+  line-height: 8px;
+}
+
+.map-img .map-marker-times,
+.offline-order-marker .map-marker-times {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: none;
+  padding: 3px 7px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-marker-time {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: clamp(12px, calc(1em - 1px), 17px);
 }
 
 .map-marker-status {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-}
-
-.map-marker-status-overflow {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 10px;
-  height: 8px;
-  @include font_custom(0.56rem, 800, #42627d);
-  line-height: 8px;
 }
 
 .orders-map-stage {
@@ -630,12 +638,19 @@
 // Alternate placements keep the neighboring entrance icon clickable.
 .map-img,
 .offline-order-marker {
+  .map-caption-right,
   .map-caption-left,
   .map-caption-above,
   .map-caption-below {
     position: absolute;
     width: max-content;
     margin: 0;
+  }
+
+  .map-caption-right {
+    top: 50%;
+    left: calc(100% + 5px);
+    transform: translateY(-50%);
   }
 
   .map-caption-left {
@@ -658,6 +673,13 @@
 
   .map-caption-below {
     top: calc(100% + 5px);
+  }
+}
+
+.map-img:has(.map-marker-status-overflow),
+.offline-order-marker:has(.map-marker-status-overflow) {
+  .map-caption-below {
+    top: calc(100% + 20px);
   }
 }
 
@@ -985,12 +1007,9 @@
     box-shadow: 0 3px 8px rgba(0, 0, 0, 0.52);
   }
 
-  .map-marker-statuses {
+  .map-marker-status-overflow {
     border-color: rgba(126, 155, 179, 0.72);
     background: #161f28;
-  }
-
-  .map-marker-status-overflow {
     color: #f2f5f7;
   }
 }

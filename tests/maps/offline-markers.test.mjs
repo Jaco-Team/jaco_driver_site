@@ -175,7 +175,9 @@ describe('offline marker coordinate anchors', () => {
     };
 
     expectHomeAboveOrder(markers[1]);
-    handle.updateGroups([{ ...order, count: 2, label: '' }]);
+    handle.updateGroups([
+      { ...order, count: 2, times: [{ label: '8 мин.' }, { label: '12 мин.' }] },
+    ]);
     expectHomeAboveOrder(markers[2]);
     home.click();
     expect(onHomeClick).toHaveBeenCalledOnce();
@@ -301,7 +303,7 @@ describe('offline marker coordinate anchors', () => {
     handle.destroy();
   });
   it.each([2, 5, 105])(
-    'renders a centered group counter with statuses instead of a time label: %i',
+    'keeps the counter centered and all visible time rows clickable: %i',
     async (count) => {
       const { markers, handle, onOrderClick } = await openMap(
         [
@@ -310,7 +312,10 @@ describe('offline marker coordinate anchors', () => {
             count,
             orderIds: Array.from({ length: count }, (_, index) => 7 + index),
             isLocation: true,
-            statusColors: Array.from({ length: count }, () => 'green'),
+            times: Array.from({ length: Math.min(count, 3) }, (_, index) => ({
+              color: 'green',
+              label: `20:1${index} (${index + 5} мин.)`,
+            })),
           },
         ],
         { mapScale: '1.3', globalFontSize: 22 }
@@ -328,7 +333,12 @@ describe('offline marker coordinate anchors', () => {
       expect(counter.style.width).toBe(element.style.width);
       expect(counter.style.height).toBe(element.style.height);
       expect(counter.textContent).toBe(count > 99 ? '99+' : String(count));
-      expect(element.querySelector('.offline-order-marker__label')).toBeNull();
+      const rows = element.querySelectorAll('.map-marker-time');
+      expect(rows).toHaveLength(Math.min(count, 3));
+      expect(rows[0].textContent).toBe('20:10 (5 мин.)');
+      expect(rows[1].textContent).toBe('20:11 (6 мин.)');
+      expect(element.getAttribute('aria-label')).toContain('20:11 (6 мин.)');
+      expect(getComputedStyle(element.querySelector('.map-marker-times')).maxWidth).toBe('none');
       expect(element.querySelector('svg')).toBeNull();
       expect(element.querySelectorAll('.map-marker-status')).toHaveLength(Math.min(count, 3));
       if (count > 3)
@@ -336,10 +346,7 @@ describe('offline marker coordinate anchors', () => {
           `+${count - 3}`
         );
       expect(getComputedStyle(icon).position).toBe('relative');
-      expect(getComputedStyle(element.querySelector('.map-marker-statuses')).position).toBe(
-        'absolute'
-      );
-      counter.click();
+      rows[1].click();
       expect(onOrderClick).toHaveBeenCalledWith(
         Array.from({ length: count }, (_, index) => 7 + index)
       );
