@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HomeLocation } from '@/entities/order/model/order.types';
-import type { OrderMapGroup } from '@/entities/order/model/orderMapGroups';
+import {
+  ENTRANCE_ZOOM,
+  splitGroupsByEntrance,
+  type OrderMapGroup,
+} from '@/entities/order/model/orderMapGroups';
 import { sanitizeCssColor } from '@/shared/lib/escapeHtml';
 import { devLog } from '@/shared/lib/devLog';
 import { getOfflineMapRegionId } from '@/shared/lib/offline/offlineMapRegionId';
@@ -33,14 +37,14 @@ interface OrdersOfflineMapProps {
   showZoomControls: boolean;
   typeText: string;
   globalFontSize: number;
-  onOpenOrders: (id: number) => void;
+  onOpenOrders: (selection: number | number[]) => void;
   onHomeClick: () => void;
   showCompass?: boolean;
 }
 
 export function OrdersOfflineMap({
   pointId,
-  groups,
+  groups: houseGroups,
   home,
   dark,
   theme,
@@ -67,11 +71,19 @@ export function OrdersOfflineMap({
       .join('|')
   );
   const [viewport, setViewport] = useState<MapViewport | null>(null);
+  const showEntrances = (viewport?.zoom ?? 0) >= ENTRANCE_ZOOM;
+  const groups = useMemo(
+    () => (showEntrances ? splitGroupsByEntrance(houseGroups) : houseGroups),
+    [houseGroups, showEntrances]
+  );
   const runtimeGroups = useMemo<OfflineRuntimeGroup[]>(
     () =>
       groups.map((group) => ({
         key: group.key,
         coordinate: group.coordinate,
+        offsetY: group.offsetY,
+        labelPosition: group.labelPosition,
+        orderIds: group.orders.map((order) => order.id),
         orderId: group.representative.id,
         idText: group.representative.id_text || `#${group.representative.id}`,
         address: group.representative.addr || '',
@@ -135,13 +147,14 @@ export function OrdersOfflineMap({
           pointId: getOfflineMapRegionId(pointId, home),
           center: homeCenter,
           zoom: home?.zoom,
+          entranceZoom: ENTRANCE_ZOOM,
           groups: runtimeGroupsRef.current,
           dark,
           theme,
           mapScale,
           globalFontSize,
           showZoomControls,
-          onOrderClick: (id) => onOpenOrdersRef.current(id),
+          onOrderClick: (ids) => onOpenOrdersRef.current(ids),
           onHomeClick: () => onHomeClickRef.current(),
           onViewportChange: setViewport,
           onReady: () => {
@@ -222,7 +235,7 @@ export function OrdersOfflineMap({
         <div className="orders-offline-map-stage__fallback">
           <OrdersMapOfflineList
             mapError={error}
-            groups={groups}
+            groups={houseGroups}
             typeText={typeText}
             globalFontSize={globalFontSize}
             onOpenOrders={onOpenOrders}

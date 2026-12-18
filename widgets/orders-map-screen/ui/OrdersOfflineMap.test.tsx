@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OrdersOfflineMap } from './OrdersOfflineMap';
@@ -77,8 +77,8 @@ describe('OrdersOfflineMap runtime', () => {
     await waitFor(() => expect(firstHandle.updateGroups).toHaveBeenCalledWith([]));
     expect(screen.queryByText('Открываем сохранённую карту…')).not.toBeInTheDocument();
 
-    mount.mock.calls[0][0].onOrderClick(7);
-    expect(props.onOpenOrders).toHaveBeenCalledWith(7);
+    mount.mock.calls[0][0].onOrderClick([7]);
+    expect(props.onOpenOrders).toHaveBeenCalledWith([7]);
 
     first.unmount();
     expect(firstHandle.destroy).toHaveBeenCalledTimes(1);
@@ -140,13 +140,14 @@ describe('OrdersOfflineMap runtime', () => {
     view.unmount();
   });
 
-  it('passes one house with different coordinates as a counter with individual status colors', async () => {
+  it('splits saved entrances and regroups them on zoom without reloading the offline map', async () => {
     const handle = createHandle();
     const mount = vi.fn<NonNullable<Window['JacoOfflineOrdersMap']>['mount']>(async () => handle);
     window.JacoOfflineOrdersMap = { version: OFFLINE_MAP_RUNTIME_VERSION, mount };
     const groups = groupOrdersByMapLocation([
       {
         id: 1,
+        pd: '7',
         addr: 'улица Ленина, 1',
         house_group_key: 'house-1',
         point_color: '#CC0033',
@@ -156,6 +157,7 @@ describe('OrdersOfflineMap runtime', () => {
       } as Order,
       {
         id: 2,
+        pd: '6',
         addr: 'улица Ленина, 1',
         house_group_key: 'house-1',
         point_color: '#42627D',
@@ -171,14 +173,55 @@ describe('OrdersOfflineMap runtime', () => {
         expect.objectContaining({
           count: 2,
           orderId: 2,
+          orderIds: [1, 2],
           label: '',
           coordinate: [53.52006, 49.42006],
           statusColors: ['#CC0033', '#42627D'],
         }),
       ])
     );
-    mount.mock.calls[0][0].onOrderClick(2);
-    expect(props.onOpenOrders).toHaveBeenCalledWith(2);
+    const { onOrderClick, onViewportChange } = mount.mock.calls[0][0];
+    onOrderClick([1, 2]);
+    expect(props.onOpenOrders).toHaveBeenLastCalledWith([1, 2]);
+    const zoomTo = (zoom: number) => {
+      act(() =>
+        onViewportChange({
+          bounds: [
+            [53.5, 49.4],
+            [53.53, 49.43],
+          ],
+          center: [53.52, 49.42],
+          zoom,
+        })
+      );
+    };
+    zoomTo(18);
+    expect(handle.updateGroups).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        count: 1,
+        orderIds: [1],
+        label: '12:10',
+        labelPosition: 'left',
+        coordinate: [53.52, 49.42],
+      }),
+      expect.objectContaining({
+        count: 1,
+        orderIds: [2],
+        label: '12:05',
+        coordinate: [53.52006, 49.42006],
+      }),
+    ]);
+    onOrderClick(handle.updateGroups.mock.lastCall![0][1].orderIds);
+    expect(props.onOpenOrders).toHaveBeenLastCalledWith([2]);
+    handle.updateGroups.mockClear();
+    zoomTo(18.5);
+    expect(handle.updateGroups).not.toHaveBeenCalled();
+    zoomTo(17.9);
+    expect(handle.updateGroups).toHaveBeenCalledWith([
+      expect.objectContaining({ count: 2, orderIds: [1, 2] }),
+    ]);
+    expect(mount).toHaveBeenCalledOnce();
+    expect(handle.destroy).not.toHaveBeenCalled();
     view.unmount();
   });
 

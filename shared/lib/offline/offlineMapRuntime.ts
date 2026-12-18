@@ -1,7 +1,10 @@
 export interface OfflineRuntimeGroup {
   key: string;
   coordinate: [number, number];
+  offsetY?: number;
+  labelPosition?: 'left' | 'above' | 'below';
   orderId: number;
+  orderIds: number[];
   idText: string;
   address: string;
   label: string;
@@ -25,17 +28,19 @@ export interface OfflineMapRuntime {
     pointId?: number | string | null;
     center?: [number, number];
     zoom?: number;
+    entranceZoom: number;
     groups: OfflineRuntimeGroup[];
     dark: boolean;
     theme: string;
     mapScale: string;
     globalFontSize: number;
     showZoomControls: boolean;
-    onOrderClick: (id: number) => void;
+    onOrderClick: (ids: number[]) => void;
     onHomeClick: () => void;
     onViewportChange: (viewport: {
       bounds: [[number, number], [number, number]];
       center: [number, number];
+      zoom: number;
     }) => void;
     onReady: () => void;
     onError: (error: unknown) => void;
@@ -48,7 +53,7 @@ declare global {
   }
 }
 
-export const OFFLINE_MAP_RUNTIME_VERSION = '38';
+export const OFFLINE_MAP_RUNTIME_VERSION = '39';
 export const OFFLINE_MAP_RUNTIME_URL = `/offline-map/offline-orders-map.mjs?v=${OFFLINE_MAP_RUNTIME_VERSION}`;
 const SCRIPT_ID = 'jaco-offline-orders-map-runtime';
 let runtimePromise: Promise<OfflineMapRuntime> | null = null;

@@ -233,7 +233,7 @@ interface OrdersStore {
   set_type_location: () => void;
   showLocationDriver: () => Promise<void>;
   MyCurrentLocation: (options?: { silent?: boolean }) => Promise<void>;
-  showOrdersMap: (id: number | string) => void;
+  showOrdersMap: (selection: number | string | number[]) => void;
   setType: (type: OrderType, pointId?: number) => void;
   switchPoint: (pointId: number | null) => void;
   setCloseMenu: () => void;
@@ -439,6 +439,228 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
 
   const startOrderAction = () => {
     get().setActiveConfirm(false);
+  };
+
+  const invalidateInFlightPointRequests = (pointId: number | null): void => {
+    const prefix = `${pointId ?? 'all'}:`;
+    const nextSequence = ++ordersRequestSequence;
+
+    for (const item of get().types) {
+      latestOrdersRequestByContext.set(`${prefix}${item.id}`, nextSequence);
+    }
+    latestOrdersRequestByContext.set(getOrdersContextKey(get().type.id, pointId), nextSequence);
+
+    if (get().is_check && activeOrdersRequestContextKey.startsWith(prefix)) {
+      activeOrdersRequestContextKey = '';
+      set({ is_check: false, ordersRefreshPending: false });
+    }
+  };
+
+  const applyConfirmedOrderMutation = (
+    orderId: number,
+    actionType: number,
+    pointId: number | null
+  ): void => {
+    if (actionType !== 1 && actionType !== 2) {
+      return;
+    }
+
+    const prefix = `${pointId ?? 'all'}:`;
+    const state = get();
+    const currentOrdersByContext = state.ordersByContext;
+
+    let knownOrder: Order | undefined =
+      state.sourceOrders.find((item) => item.id === orderId) ??
+      state.showOrders.find((item) => item.id === orderId);
+
+    if (!knownOrder) {
+      for (const [key, list] of Object.entries(currentOrdersByContext)) {
+        if (!key.startsWith(prefix)) continue;
+        const found = list.find((item) => item.id === orderId);
+        if (found) {
+          knownOrder = found;
+          break;
+        }
+      }
+    }
+
+    const nextOrdersByContext: Record<string, Order[]> = { ...currentOrdersByContext };
+
+    if (actionType === 1) {
+      const takenOrder: Order | undefined = knownOrder
+        ? (() => {
+            const wasAssembled = Number(knownOrder.status_order) === 4;
+            const nextStatusOrder = wasAssembled ? 5 : knownOrder.status_order;
+            const nextStatus = wasAssembled ? 'В пути' : knownOrder.status;
+            const nextPointColor =
+              Number(nextStatusOrder) === 4 || Number(nextStatusOrder) === 5
+                ? '#295fe5'
+                : Number(nextStatusOrder) === 1
+                  ? '#bababa'
+                  : '#b5e737';
+
+            return {
+              ...knownOrder,
+              is_get: 1,
+              is_my: 1,
+              status_order: nextStatusOrder,
+              status: nextStatus,
+              id_text:
+                wasAssembled && knownOrder.id_text
+                  ? `#${knownOrder.id} В пути`
+                  : knownOrder.id_text,
+              point_color: nextPointColor,
+            };
+          })()
+        : undefined;
+
+      for (const freeTabId of [1, 3]) {
+        const key = `${prefix}${freeTabId}`;
+        if (nextOrdersByContext[key]) {
+          nextOrdersByContext[key] = nextOrdersByContext[key].filter((item) => item.id !== orderId);
+        }
+      }
+
+      for (const assignedTabId of [2, 5]) {
+        const key = `${prefix}${assignedTabId}`;
+        if (nextOrdersByContext[key] && takenOrder) {
+          const exists = nextOrdersByContext[key].some((item) => item.id === orderId);
+          nextOrdersByContext[key] = exists
+            ? nextOrdersByContext[key].map((item) => (item.id === orderId ? takenOrder : item))
+            : [...nextOrdersByContext[key], takenOrder];
+        }
+      }
+
+      const activeContextKey = getOrdersContextKey(state.type.id, pointId);
+      const isSamePoint = (getSelectedPointId() ?? null) === (pointId ?? null);
+
+      if (isSamePoint) {
+        let nextSourceOrders = state.sourceOrders;
+        if (state.type.id === 1 || state.type.id === 3) {
+          nextSourceOrders = state.sourceOrders.filter((item) => item.id !== orderId);
+          nextOrdersByContext[activeContextKey] = nextSourceOrders;
+        } else if ((state.type.id === 2 || state.type.id === 5) && takenOrder) {
+          const exists = state.sourceOrders.some((item) => item.id === orderId);
+          nextSourceOrders = exists
+            ? state.sourceOrders.map((item) => (item.id === orderId ? takenOrder : item))
+            : [...state.sourceOrders, takenOrder];
+          nextOrdersByContext[activeContextKey] = nextSourceOrders;
+        }
+
+        const nextOrders =
+          state.type.id === 1 && state.type_dop.length !== state.types_dop.length
+            ? filterOrdersByTypes(nextSourceOrders, state.type_dop, state.typeToStatus)
+            : nextSourceOrders;
+
+        set({
+          ordersByContext: nextOrdersByContext,
+          sourceOrders: nextSourceOrders,
+          orders: nextOrders,
+        });
+        persistOrdersSnapshot({
+          ...get(),
+          ordersByContext: nextOrdersByContext,
+          sourceOrders: nextSourceOrders,
+          orders: nextOrders,
+        });
+        return;
+      }
+    } else if (actionType === 2) {
+      const releasedOrder: Order | undefined = knownOrder
+        ? (() => {
+            const wasOnTheWay = Number(knownOrder.status_order) === 5;
+            const nextStatusOrder = wasOnTheWay ? 4 : knownOrder.status_order;
+            const nextStatus = wasOnTheWay ? 'Собран' : knownOrder.status;
+            const nextPointColor =
+              Number(nextStatusOrder) === 4 || Number(nextStatusOrder) === 5
+                ? '#108410'
+                : Number(nextStatusOrder) === 1
+                  ? '#bababa'
+                  : '#b5e737';
+
+            return {
+              ...knownOrder,
+              is_get: 0,
+              is_my: 0,
+              driver_name: undefined,
+              driver_login: null,
+              status_order: nextStatusOrder,
+              status: nextStatus,
+              id_text:
+                wasOnTheWay && knownOrder.id_text ? `#${knownOrder.id} Собран` : knownOrder.id_text,
+              point_color: nextPointColor,
+            };
+          })()
+        : undefined;
+
+      for (const assignedTabId of [2, 5]) {
+        const key = `${prefix}${assignedTabId}`;
+        if (nextOrdersByContext[key]) {
+          nextOrdersByContext[key] = nextOrdersByContext[key].filter((item) => item.id !== orderId);
+        }
+      }
+
+      const freeKey = `${prefix}1`;
+      const isDelayedPred =
+        releasedOrder &&
+        Number(releasedOrder.is_pred) === 1 &&
+        typeof releasedOrder.to_time_sec === 'number' &&
+        releasedOrder.to_time_sec > 90 * 60;
+      if (
+        nextOrdersByContext[freeKey] &&
+        releasedOrder &&
+        Number(releasedOrder.is_delete) !== 1 &&
+        !isDelayedPred
+      ) {
+        const exists = nextOrdersByContext[freeKey].some((item) => item.id === orderId);
+        if (!exists) {
+          nextOrdersByContext[freeKey] = [...nextOrdersByContext[freeKey], releasedOrder];
+        }
+      }
+
+      const activeContextKey = getOrdersContextKey(state.type.id, pointId);
+      const isSamePoint = (getSelectedPointId() ?? null) === (pointId ?? null);
+
+      if (isSamePoint) {
+        let nextSourceOrders = state.sourceOrders;
+        if (state.type.id === 2 || state.type.id === 5) {
+          nextSourceOrders = state.sourceOrders.filter((item) => item.id !== orderId);
+          nextOrdersByContext[activeContextKey] = nextSourceOrders;
+        } else if (
+          state.type.id === 1 &&
+          releasedOrder &&
+          Number(releasedOrder.is_delete) !== 1 &&
+          !isDelayedPred
+        ) {
+          const exists = state.sourceOrders.some((item) => item.id === orderId);
+          nextSourceOrders = exists
+            ? state.sourceOrders.map((item) => (item.id === orderId ? releasedOrder : item))
+            : [...state.sourceOrders, releasedOrder];
+          nextOrdersByContext[activeContextKey] = nextSourceOrders;
+        }
+
+        const nextOrders =
+          state.type.id === 1 && state.type_dop.length !== state.types_dop.length
+            ? filterOrdersByTypes(nextSourceOrders, state.type_dop, state.typeToStatus)
+            : nextSourceOrders;
+
+        set({
+          ordersByContext: nextOrdersByContext,
+          sourceOrders: nextSourceOrders,
+          orders: nextOrders,
+        });
+        persistOrdersSnapshot({
+          ...get(),
+          ordersByContext: nextOrdersByContext,
+          sourceOrders: nextSourceOrders,
+          orders: nextOrders,
+        });
+        return;
+      }
+    }
+
+    set({ ordersByContext: nextOrdersByContext });
+    persistOrdersSnapshot({ ...get(), ordersByContext: nextOrdersByContext });
   };
 
   return {
@@ -838,20 +1060,28 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
       }
     },
 
-    showOrdersMap: (id) => {
-      const idNum = typeof id === 'string' ? parseInt(id, 10) : id;
-      if (idNum === -1) return;
-
-      const order = get().orders.find((item) => item.id === idNum);
-      if (order) {
+    showOrdersMap: (selection) => {
+      const { orders } = get();
+      let showOrders: Order[];
+      if (Array.isArray(selection)) {
+        // Use the clicked marker's membership, even when other orders at the
+        // same house are hidden by the route or belong to another entrance.
+        const ids = new Set(selection);
+        showOrders = orders.filter((item) => ids.has(item.id));
+      } else {
+        // The fallback list has no zoom and opens a whole house by its representative.
+        const id = typeof selection === 'string' ? parseInt(selection, 10) : selection;
+        const order = orders.find((item) => item.id === id);
+        if (!order || id === -1) return;
         const locationKey = getOrderMapLocationKey(order);
-        const newOrders = locationKey
-          ? get().orders.filter((item) => getOrderMapLocationKey(item) === locationKey)
+        showOrders = locationKey
+          ? orders.filter((item) => getOrderMapLocationKey(item) === locationKey)
           : [order];
-
-        log('order_map_open', 'Открытие заказа на карте');
-        set({ showOrders: newOrders, isOpenOrderMap: true });
       }
+
+      if (!showOrders.length) return;
+      log('order_map_open', 'Открытие заказа на карте');
+      set({ showOrders, isOpenOrderMap: true });
     },
 
     setType: (type) => {
@@ -955,10 +1185,11 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
         return;
       }
 
+      const resolvedPointId = point_id ?? getSelectedPointId() ?? null;
       const res = await apiActionOrder({
         type: 'actionOrder',
         id: order_id,
-        point_id: point_id ?? getSelectedPointId() ?? undefined,
+        point_id: resolvedPointId ?? undefined,
         type_action: type,
         latitude,
         longitude,
@@ -969,13 +1200,15 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
         return;
       }
 
+      invalidateInFlightPointRequests(resolvedPointId);
+      applyConfirmedOrderMutation(order_id, type, resolvedPointId);
       get().closeOrderMap();
       get().setShowPay(false);
       emitSuccessfulOrderAction({
         orderId: order_id,
         type: type === 1 ? 'take' : type === 2 ? 'cancel' : 'finish',
       });
-      await get().getOrders();
+      void get().getOrders(false);
     },
 
     actionOrderFake: async ({ data, latitude, longitude }) => {
@@ -1005,7 +1238,7 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
       });
 
       get().closeOrderMap();
-      await get().getOrders();
+      void get().getOrders(false);
       setTimeout(() => set({ location_driver: null }), 300000);
     },
 
@@ -1060,7 +1293,7 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
         const pending = pendingFinishes.find(owner, pointId, order_id);
         if (pending && !pending.acknowledged)
           get().openErrOrder(pending.error || 'Завершение сохранено. Ожидает отправки.');
-        if (!pending && isAppOnline()) await get().getOrders();
+        if (!pending && isAppOnline()) void get().getOrders(false);
       }, true);
     },
 

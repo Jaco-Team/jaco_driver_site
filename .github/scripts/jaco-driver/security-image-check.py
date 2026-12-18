@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 
 
@@ -15,6 +16,14 @@ IMAGE = "jaco-security-ci:local"
 CONTAINER = "jaco-security-image-check"
 SCANNER_CONTAINER = "jaco-security-trivy-check"
 TRIVY = "aquasec/trivy:0.74.0@sha256:ee940acbf1f58ebadb42d01434ce4609530bf1b52536afbd1eee66cd7123c5c9"
+# One bounded attempt per official source. A stalled mirror must not
+# consume the archive analysis budget. https://trivy.dev/docs/latest/configuration/db/
+DB_SOURCES = (
+    ("ghcr", "ghcr.io/aquasecurity/trivy-db:2"),
+    ("ecr", "public.ecr.aws/aquasecurity/trivy-db:2"),
+    ("gcr_mirror", "mirror.gcr.io/aquasec/trivy-db:2"),
+)
+DB_RETRYABLE = {"network", "registry_rate_limit", "registry_unavailable", "deadline_exceeded"}
 VERSIONS = {
     "backend": {"perl-base": "5.36.0-7+deb12u4", "libpcre2-8-0": "10.42-1+deb12u2", "league/commonmark": "2.10.2"},
     "frontend": {"zlib": "1.4-r0", "follow-redirects": "1.16.3"},
@@ -56,7 +65,7 @@ ACTIONS = frozenset({
     "image_user", "image_id", "runtime_start", "runtime_user", "runtime_health",
     "php_version", "debian_packages", "commonmark_version", "backend_smoke",
     "node_version", "alpine_zlib", "follow_redirects_version", "frontend_smoke", "image_save", "scanner_pull",
-    "scanner_run", "cleanup_runtime", "cleanup_scanner", "cleanup_image",
+    "scanner_db", "scanner_run", "cleanup_runtime", "cleanup_scanner", "cleanup_image",
 })
 
 
@@ -69,9 +78,14 @@ def error_class(stdout, stderr, returncode):
         ("out_of_memory_reported", (b"out of memory", b"out-of-memory", b"oomkilled")),
         ("disk_full", (b"no space left on device",)),
         ("registry_auth", (b"unauthorized", b"authentication required", b"denied: requested access")),
-        ("registry_rate_limit", (b"toomanyrequests", b"too many requests", b"rate limit")),
+        ("registry_rate_limit", (b"toomanyrequests", b"too many requests", b"rate limit", b"429 too many")),
         ("invalid_option", (b"unknown flag", b"unknown option", b"unrecognized option", b"flag provided but not defined")),
-        ("network", (b"connection refused", b"connection reset", b"network is unreachable", b"no such host", b"i/o timeout", b"tls handshake timeout", b"context deadline exceeded", b"x509:")),
+        ("tls_certificate", (b"x509:", b"certificate verify failed")),
+        ("registry_unavailable", (b"502 bad gateway", b"503 service unavailable", b"504 gateway timeout", b"500 internal server error")),
+        ("network", (b"connection refused", b"connection reset", b"network is unreachable", b"no such host",
+                     b"i/o timeout", b"tls handshake timeout", b"unexpected eof", b"connection timed out",
+                     b"timeout awaiting response headers", b"temporary failure in name resolution")),
+        ("deadline_exceeded", (b"context deadline exceeded",)),
         ("registry_error", (b"manifest unknown", b"failed to download vulnerability db", b"failed to download java db")),
     ):
         if any(marker in output for marker in markers):
@@ -235,25 +249,65 @@ def runtime(component, summary):
     summary.update(runtime_version=version, package_versions=inventory, smoke_statuses=[row["status"] for row in probes], runtime="passed", network="none")
 
 
+def scanner_args(cache):
+    uid, gid = str(os.getuid()), str(os.getgid())
+    return [
+        "run", "--rm", "--name", SCANNER_CONTAINER, "--pull", "never", "--read-only",
+        "--user", uid + ":" + gid, "--env", "HOME=/tmp", "--env", "DOCKER_CONFIG=/tmp/docker",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+        "--pids-limit", "256", "--memory", "2g", "--cpus", "2", "--log-driver", "none",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=1g,uid=" + uid + ",gid=" + gid,
+        "--mount", "type=bind,src=" + str(cache) + ",dst=/cache",
+    ]
+
+
+def download_database(private, summary):
+    # Never attach the image, the report or a previous attempt's partial DB
+    # to the network-enabled container. Cleanup owns the whole private tree.
+    summary["db_attempts"] = []
+    for attempt, (source, repository) in enumerate(DB_SOURCES, 1):
+        cache = Path(tempfile.mkdtemp(dir=private, prefix="db-"))
+        row = {"source": source, "attempt": attempt}
+        summary["db_attempts"].append(row)
+        try:
+            docker(*scanner_args(cache), "--workdir", "/tmp", TRIVY, "image",
+                   "--cache-dir", "/cache", "--no-progress", "--disable-telemetry", "--skip-version-check",
+                   "--download-db-only", "--db-repository", repository, "--timeout", "4m",
+                   timeout=270, action="scanner_db")
+        except Stop as error:
+            if not error.diagnostic:
+                raise
+            row["result"] = error.diagnostic["classification"]
+            error.diagnostic.update(source=source, attempt=attempt)
+            print(json.dumps({"action": "scanner_db", **row}), flush=True)
+            if row["result"] not in DB_RETRYABLE or attempt == len(DB_SOURCES):
+                raise
+            shutil.rmtree(cache)
+            time.sleep(5 * attempt)
+            continue
+        for name in ("trivy.db", "metadata.json"):
+            path = cache / "db" / name
+            need(path.is_file() and path.stat().st_size > 0, "SCANNER_DB_INCOMPLETE")
+        row["result"] = "passed"
+        print(json.dumps({"action": "scanner_db", **row}), flush=True)
+        return cache
+    raise Stop("SCANNER_DB_UNAVAILABLE")
+
+
 def scan(component, summary, private, artifacts):
     docker("save", "--output", str(private / "image.tar"), IMAGE, timeout=180, action="image_save")
     os.chmod(private / "image.tar", 0o600)
     docker("pull", TRIVY, timeout=180, action="scanner_pull")
-    uid, gid = str(os.getuid()), str(os.getgid())
-    (private / "cache").mkdir(mode=0o700, exist_ok=True)
-    (private / "output").mkdir(mode=0o700, exist_ok=True)
-    docker("run", "--rm", "--name", SCANNER_CONTAINER, "--pull", "never", "--read-only",
-           "--user", uid + ":" + gid, "--env", "HOME=/tmp", "--env", "DOCKER_CONFIG=/tmp/docker",
-           "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-           "--pids-limit", "256", "--memory", "2g", "--cpus", "2", "--log-driver", "none",
-           "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=1g,uid=" + uid + ",gid=" + gid,
-           "--mount", "type=bind,src=" + str(private) + ",dst=/scan,readonly",
-           "--mount", "type=bind,src=" + str(private / "cache") + ",dst=/cache",
-           "--mount", "type=bind,src=" + str(private / "output") + ",dst=/out",
+    cache = download_database(private, summary)
+    output = Path(tempfile.mkdtemp(dir=private, prefix="output-"))
+    docker(*scanner_args(cache), "--network", "none",
+           "--mount", "type=bind,src=" + str(private / "image.tar") + ",dst=/scan/image.tar,readonly",
+           "--mount", "type=bind,src=" + str(output) + ",dst=/out",
            "--workdir", "/scan", TRIVY, "image", "--input", "/scan/image.tar", "--cache-dir", "/cache",
+           "--skip-db-update", "--offline-scan", "--skip-version-check", "--disable-telemetry", "--no-progress",
            "--scanners", "vuln", "--parallel", "1", "--list-all-pkgs", "--ignorefile", "/dev/null", "--exit-code", "0",
            "--format", "json", "--output", "/out/trivy-private.json", "--timeout", "10m", timeout=720, action="scanner_run")
-    report = private / "output/trivy-private.json"
+    report = output / "trivy-private.json"
     need(report.stat().st_size <= 32 * 1024 * 1024, "SCAN_REPORT_SIZE_LIMIT")
     projection = scan_projection(json.loads(report.read_text()))
     (artifacts / "trivy.json").write_text(json.dumps(projection, sort_keys=True, indent=2) + "\n")

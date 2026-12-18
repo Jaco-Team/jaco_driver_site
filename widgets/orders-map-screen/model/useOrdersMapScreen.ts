@@ -127,7 +127,11 @@ export function useOrdersMapScreen(): UseOrdersMapScreenResult {
         return;
       }
 
-      setViewport({ bounds: normalizedBounds, center: normalizedCenter });
+      setViewport({
+        bounds: normalizedBounds,
+        center: normalizedCenter,
+        zoom: mapInstance.getZoom?.() ?? 0,
+      });
     };
 
     updateViewport();

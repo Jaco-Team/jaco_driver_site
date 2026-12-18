@@ -4,7 +4,7 @@
  * are not stored here: they live in localStorage (shared/lib/offline/cache.ts).
  */
 
-const VERSION = 'v55';
+const VERSION = 'v56';
 const NETWORK_TIMEOUT_MS = 15_000;
 const NAVIGATION_CACHE_TIMEOUT_MS = 3_500;
 const PAGE_CACHE = `jaco-pages-${VERSION}`;
@@ -24,7 +24,7 @@ const PRECACHE_URLS = [
   '/offline-map/runtime/maplibre-gl-shared.mjs?v=6.22.0',
   '/offline-map/runtime/maplibre-gl-worker.mjs?v=6.22.0',
   '/offline-map/runtime/maplibre-gl.css?v=6.22.0',
-  '/offline-map/offline-orders-map.mjs?v=38',
+  '/offline-map/offline-orders-map.mjs?v=39',
   '/offline-map/yandex-logo-ru.svg',
 ];
 

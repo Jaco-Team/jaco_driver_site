@@ -209,6 +209,7 @@ function createOrderMarker(group, options, onOrderClick) {
     const details = document.createElement('span');
     const label = document.createElement('span');
     details.className = 'offline-order-marker__details';
+    if (group.labelPosition) details.classList.add(`map-caption-${group.labelPosition}`);
     label.className = `offline-order-marker__label offline-order-marker__label--${getLabelTheme(
       options.theme
     )}`;
@@ -218,7 +219,7 @@ function createOrderMarker(group, options, onOrderClick) {
     marker.append(details);
   }
 
-  marker.addEventListener('click', () => onOrderClick?.(group.orderId));
+  marker.addEventListener('click', () => onOrderClick?.(group.orderIds));
 
   return marker;
 }
@@ -373,6 +374,8 @@ function getMapViewport(map) {
       [northEast.lat, northEast.lng],
     ],
     center: [center.lat, center.lng],
+    // Inverse of the camera conversion in mount (512 px world vs 256 px).
+    zoom: map.getZoom() + 1,
   };
 }
 
@@ -381,6 +384,7 @@ async function mount({
   signal,
   center,
   zoom = 12,
+  entranceZoom,
   groups = [],
   dark = false,
   theme = 'transparent',
@@ -451,7 +455,13 @@ async function mount({
     const baseMaxZoom = Number.isFinite(Number(metadata.cameraMaxZoom))
       ? Number(metadata.cameraMaxZoom)
       : Math.min(Number(metadata.maxZoom) - 1, initialZoom + 2);
-    const cameraMaxZoom = Math.max(baseMaxZoom, ...details.map((region) => region.maxZoom - 1));
+    // Allow separating orders even on the base city package. The raster
+    // sources keep their saved zoom limits, so no extra tiles are requested.
+    const cameraMaxZoom = Math.max(
+      baseMaxZoom,
+      entranceZoom - 1,
+      ...details.map((region) => region.maxZoom - 1)
+    );
     const detailSources = Object.fromEntries(
       details.map((region, index) => [
         `yandex-detail-${index}`,
@@ -576,6 +586,7 @@ async function mount({
 
         const marker = new maplibregl.Marker({
           element: createOrderMarker(group, { theme, mapScale, globalFontSize }, onOrderClick),
+          offset: [0, group.offsetY ?? 0],
           anchor: group.isLocation && Number(group.count) <= 1 ? 'bottom' : 'center',
           subpixelPositioning: true,
         })
@@ -701,7 +712,7 @@ async function mount({
   }
 }
 
-globalThis.JacoOfflineOrdersMap = { version: '38', mount };
+globalThis.JacoOfflineOrdersMap = { version: '39', mount };
 globalThis.dispatchEvent(new Event('jaco-offline-orders-map-ready'));
 
 export { mount };

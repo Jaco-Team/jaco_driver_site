@@ -174,6 +174,132 @@ describe('orders store actions', () => {
     expect(useOrdersStore.getState().isClick).toBe(false);
   });
 
+  it('releases spinner and moves taken order immediately before background getOrders resolves', async () => {
+    let resolveBackgroundFetch: (value: { st: boolean; orders: unknown[] }) => void = () =>
+      undefined;
+    mocks.fetchOrders.mockReturnValue(
+      new Promise((resolve) => {
+        resolveBackgroundFetch = resolve;
+      })
+    );
+
+    const activeOrder = {
+      id: 866503,
+      status_order: 4,
+      status: 'Собран',
+      id_text: '#866503 Собран',
+      is_get: 0,
+      is_my: 0,
+    } as any;
+
+    useOrdersStore.setState({
+      type: { id: 1, text: 'Активные' },
+      orders: [activeOrder],
+      sourceOrders: [activeOrder],
+      ordersByContext: {
+        '12:1': [activeOrder],
+        '12:2': [],
+      },
+    });
+
+    await useOrdersStore.getState().actionGetOrder(866503, true);
+
+    // Spinner is already cleared and UI updated even though fetchOrders has NOT resolved yet.
+    expect(useOrdersStore.getState().is_load).toBe(false);
+    expect(useOrdersStore.getState().isClick).toBe(false);
+    expect(useOrdersStore.getState().orders).toEqual([]);
+    expect(useOrdersStore.getState().ordersByContext['12:2']?.[0]).toMatchObject({
+      id: 866503,
+      is_get: 1,
+      is_my: 1,
+      status_order: 5,
+      status: 'В пути',
+    });
+
+    resolveBackgroundFetch({ st: true, orders: [] });
+  });
+
+  it('ignores a stale pre-take fetchOrders response and removes cancelled order immediately', async () => {
+    let resolveStaleFetch: (value: { st: boolean; orders: unknown[] }) => void = () => undefined;
+    let resolveFreshFetch: (value: { st: boolean; orders: unknown[] }) => void = () => undefined;
+    mocks.fetchOrders
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveStaleFetch = resolve;
+        })
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFreshFetch = resolve;
+        })
+      )
+      .mockResolvedValue({ st: true, orders: [] });
+
+    const freeOrder = {
+      id: 700,
+      status_order: 2,
+      status: 'Готовится',
+      is_get: 0,
+      is_my: 0,
+    } as any;
+
+    useOrdersStore.setState({
+      type: { id: 1, text: 'Активные' },
+      orders: [freeOrder],
+      sourceOrders: [freeOrder],
+      ordersByContext: { '12:1': [freeOrder], '12:2': [] },
+    });
+
+    // 1) Auto-refresh starts BEFORE courier takes order 700.
+    const staleRefresh = useOrdersStore.getState().getOrders(false);
+
+    // 2) Courier takes order 700 while auto-refresh is still in flight.
+    await useOrdersStore.getState().actionGetOrder(700, false);
+    expect(useOrdersStore.getState().orders).toEqual([]);
+
+    // 3) Stale pre-take response arrives with order 700 still free — must be ignored.
+    resolveStaleFetch({ st: true, orders: [freeOrder] });
+    await staleRefresh;
+    expect(useOrdersStore.getState().orders).toEqual([]);
+
+    resolveFreshFetch({ st: true, orders: [] });
+
+    // 4) Cancel from «Мои» immediately removes order before background refresh finishes.
+    let resolveCancelRefresh: (value: { st: boolean; orders: unknown[] }) => void = () => undefined;
+    mocks.fetchOrders.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCancelRefresh = resolve;
+      })
+    );
+    const myOrder = {
+      id: 701,
+      status_order: 5,
+      status: 'В пути',
+      id_text: '#701 В пути',
+      is_get: 1,
+      is_my: 1,
+    } as any;
+    useOrdersStore.setState({
+      driver_need_gps: false,
+      type: { id: 2, text: 'Мои отмеченные' },
+      orders: [myOrder],
+      sourceOrders: [myOrder],
+      ordersByContext: { '12:1': [], '12:2': [myOrder] },
+    });
+
+    await useOrdersStore.getState().actionCencelOrder(701, false);
+    expect(useOrdersStore.getState().is_load).toBe(false);
+    expect(useOrdersStore.getState().orders).toEqual([]);
+    expect(useOrdersStore.getState().ordersByContext['12:1']?.[0]).toMatchObject({
+      id: 701,
+      is_get: 0,
+      is_my: 0,
+      status_order: 4,
+      status: 'Собран',
+    });
+    resolveCancelRefresh({ st: true, orders: [] });
+  });
+
   it('starts one finish request when payment checks overlap', async () => {
     mocks.token = 'test-token';
     let resolveCheck: (value: { st: boolean }) => void = () => undefined;
@@ -472,6 +598,23 @@ describe('orders store actions', () => {
     useOrdersStore.getState().showOrdersMap(1);
 
     expect(useOrdersStore.getState().showOrders.map((order) => order.id)).toEqual([1, 2]);
+    expect(useOrdersStore.getState().isOpenOrderMap).toBe(true);
+  });
+
+  it('opens only current orders of the clicked marker, including a single entrance', () => {
+    const order = { house_group_key: 'house-1', drink_list: [], et: '', kv: '', comment: '' };
+    const orders = [
+      { ...order, id: 1, pd: '7' },
+      { ...order, id: 2, pd: '6' },
+      { ...order, id: 3, pd: '6' },
+      { ...order, id: 4, pd: '6' },
+    ];
+    useOrdersStore.setState({ orders, showOrders: [], isOpenOrderMap: false });
+    const { showOrdersMap } = useOrdersStore.getState();
+    showOrdersMap([1]);
+    expect(useOrdersStore.getState().showOrders).toEqual([orders[0]]);
+    showOrdersMap([2, 3, 99]);
+    expect(useOrdersStore.getState().showOrders).toEqual([orders[1], orders[2]]);
     expect(useOrdersStore.getState().isOpenOrderMap).toBe(true);
   });
 

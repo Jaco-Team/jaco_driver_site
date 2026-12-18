@@ -34,7 +34,9 @@ async function openMap(groups, options = {}) {
     once: vi.fn((event, callback) => {
       listeners[event] = callback;
     }),
-    on: vi.fn(),
+    on: vi.fn((event, callback) => {
+      listeners[event] = callback;
+    }),
     off: vi.fn(),
     resize: vi.fn(),
     triggerRepaint: vi.fn(),
@@ -43,6 +45,7 @@ async function openMap(groups, options = {}) {
       getNorthEast: () => ({ lat: 53.7, lng: 49.7 }),
     }),
     getCenter: () => ({ lat: 53.5, lng: 49.4 }),
+    getZoom: vi.fn(() => mapOptions.zoom),
     remove: vi.fn(),
     stop: vi.fn(),
     easeTo: vi.fn(),
@@ -117,17 +120,19 @@ async function openMap(groups, options = {}) {
     container,
     groups,
     center: [53.5, 49.4],
+    entranceZoom: 18,
     showZoomControls: false,
     onOrderClick,
     ...options,
   });
   listeners.load();
-  return { markers, handle, onOrderClick, mapOptions };
+  return { markers, handle, onOrderClick, mapOptions, map, listeners };
 }
 
 const order = {
   coordinate: [53.52, 49.42],
   orderId: 7,
+  orderIds: [7],
   idText: '#7',
   label: '13:46 (38 мин.)',
   color: 'green',
@@ -214,6 +219,28 @@ describe('offline marker coordinate anchors', () => {
     ).rejects.toThrow('Карта этого города не скачана');
   });
 
+  it('reports the Yandex zoom and applies pixel offsets without changing coordinates', async () => {
+    const onViewportChange = vi.fn();
+    const { handle, markers, listeners, map } = await openMap([{ ...order, offsetY: 28 }], {
+      onViewportChange,
+    });
+    expect(markers[1].settings.offset).toEqual([0, 28]);
+    expect(markers[1].coordinate).toEqual([49.42, 53.52]);
+    map.getZoom.mockReturnValue(17);
+    listeners.moveend();
+    expect(onViewportChange).toHaveBeenLastCalledWith(expect.objectContaining({ zoom: 18 }));
+    handle.destroy();
+  });
+
+  it('allows opening the order from a caption placed away from a nearby pin', async () => {
+    const { markers, handle, onOrderClick } = await openMap([{ ...order, labelPosition: 'left' }]);
+    const details = markers[1].settings.element.querySelector('.map-caption-left');
+    expect(getComputedStyle(details).left).toBe('auto');
+    details.click();
+    expect(onOrderClick).toHaveBeenCalledWith([7]);
+    handle.destroy();
+  });
+
   it('overlays completed house-level detail while retaining the base source for uncovered areas', async () => {
     const plan = getMarkerOfflineDetailPlans([[53.52, 49.42]])[0];
     const regions = { [plan.pointId]: { ...plan, expiresAt: Date.now() + 60_000 } };
@@ -235,7 +262,8 @@ describe('offline marker coordinate anchors', () => {
       regions: { [plan.pointId]: { ...plan, expiresAt: Date.now() + 60_000 } },
       cachedUrls: [],
     });
-    expect(mapOptions.maxZoom).toBe(13);
+    expect(mapOptions.maxZoom).toBe(17);
+    expect(mapOptions.style.sources.yandex.maxzoom).toBe(14);
     expect(Object.keys(mapOptions.style.sources)).toEqual(['yandex']);
     handle.destroy();
   });
@@ -269,7 +297,7 @@ describe('offline marker coordinate anchors', () => {
     expect(Number.parseFloat(element.style.width)).toBeCloseTo(31.2);
     expect(element.style.height).toBe(element.style.width);
     element.querySelector('.offline-order-marker__label').click();
-    expect(onOrderClick).toHaveBeenCalledWith(7);
+    expect(onOrderClick).toHaveBeenCalledWith([7]);
     handle.destroy();
   });
   it.each([2, 5, 105])(
@@ -280,6 +308,7 @@ describe('offline marker coordinate anchors', () => {
           {
             ...order,
             count,
+            orderIds: Array.from({ length: count }, (_, index) => 7 + index),
             isLocation: true,
             statusColors: Array.from({ length: count }, () => 'green'),
           },
@@ -311,7 +340,9 @@ describe('offline marker coordinate anchors', () => {
         'absolute'
       );
       counter.click();
-      expect(onOrderClick).toHaveBeenCalledWith(7);
+      expect(onOrderClick).toHaveBeenCalledWith(
+        Array.from({ length: count }, (_, index) => 7 + index)
+      );
       handle.destroy();
     }
   );

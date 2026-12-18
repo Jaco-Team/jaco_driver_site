@@ -627,6 +627,40 @@
   transform: translateY(-50%);
 }
 
+// Alternate placements keep the neighboring entrance icon clickable.
+.map-img,
+.offline-order-marker {
+  .map-caption-left,
+  .map-caption-above,
+  .map-caption-below {
+    position: absolute;
+    width: max-content;
+    margin: 0;
+  }
+
+  .map-caption-left {
+    top: 50%;
+    right: calc(100% + 5px);
+    left: auto;
+    transform: translateY(-50%);
+  }
+
+  .map-caption-above,
+  .map-caption-below {
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .map-caption-above {
+    top: auto;
+    bottom: calc(100% + 5px);
+  }
+
+  .map-caption-below {
+    top: calc(100% + 5px);
+  }
+}
+
 .offline-order-marker__icon {
   position: relative;
   z-index: 1;

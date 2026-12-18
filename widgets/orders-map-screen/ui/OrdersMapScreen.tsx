@@ -30,7 +30,9 @@ import {
 } from '@/features/order-recommendation/ui/ActiveOrderRecommendationMapLayer';
 import type { HomeLocation, Order } from '@/entities/order/model/order.types';
 import {
+  ENTRANCE_ZOOM,
   groupOrdersByMapLocation,
+  splitGroupsByEntrance,
   type OrderMapGroup,
 } from '@/entities/order/model/orderMapGroups';
 import { escapeHtml, sanitizeCssColor, sanitizeCssIdent } from '@/shared/lib/escapeHtml';
@@ -115,18 +117,24 @@ function applyMarkerIconShape(layout: IconLayoutInstance) {
   const style = window.getComputedStyle(marker);
   const left = Number.parseFloat(style.left) || marker.offsetLeft || 0;
   const top = Number.parseFloat(style.top) || marker.offsetTop || 0;
-  const width = Math.ceil(
-    Math.max(marker.offsetWidth, marker.scrollWidth, marker.getBoundingClientRect().width)
-  );
-  const height = Math.ceil(
-    Math.max(marker.offsetHeight, marker.scrollHeight, marker.getBoundingClientRect().height)
-  );
+  const rect = marker.getBoundingClientRect();
+  const caption = marker.querySelector('[class*="map-caption-"]')?.getBoundingClientRect();
+  const width = Math.ceil(Math.max(marker.offsetWidth, marker.scrollWidth, rect.width));
+  const height = Math.ceil(Math.max(marker.offsetHeight, marker.scrollHeight, rect.height));
   const shape = {
     type: 'Rectangle',
-    coordinates: [
-      [left, top],
-      [left + (width || 240), top + (height || 36)],
-    ],
+    coordinates: caption
+      ? [
+          [left + Math.min(0, caption.left - rect.left), top + Math.min(0, caption.top - rect.top)],
+          [
+            left + Math.max(rect.width, caption.right - rect.left),
+            top + Math.max(rect.height, caption.bottom - rect.top),
+          ],
+        ]
+      : [
+          [left, top],
+          [left + (width || 240), top + (height || 36)],
+        ],
   };
 
   const options = layout.getData?.()?.options;
@@ -183,7 +191,7 @@ interface MapPointProps {
   theme: string;
   mapScale: string;
   globalFontSize: number;
-  showOrdersMap: (id: number | string) => void;
+  showOrdersMap: (ids: number[]) => void;
   yMapsApi: YMapsTemplateApi;
 }
 
@@ -255,6 +263,10 @@ const OrdersMapPoint = memo(function OrdersMapPoint({
   const themeClass = sanitizeCssIdent(theme === 'classic' ? 'white' : theme, 'white');
   const fontClass = sanitizeCssIdent(roboto.variable, 'font');
   const fontSize = Number.isFinite(globalFontSize) ? globalFontSize : 16;
+  const captionClass = group.labelPosition ? ` map-caption-${group.labelPosition}` : '';
+  const caption = label
+    ? `<span class='span_text_${themeClass}${captionClass}' style='font-size: ${fontSize}px'>${label}</span>`
+    : '';
   const compactFontSize = group.count > 99 ? 9 : Math.min(14, Math.max(12, fontSize - 4));
   const numericMapScale = Number(mapScale);
   const groupMarkerSize = Math.round(
@@ -283,49 +295,25 @@ const OrdersMapPoint = memo(function OrdersMapPoint({
     () =>
       createMeasuredIconLayout(
         yMapsApi,
-        `<div class="map-img ${fontClass} map-img--group-${group.count > 1 ? 'multiple' : 'single'}"><span class="map-marker-icon">${group.count > 1 ? `${groupCount}${statusDots}` : `<span class='span_svg_circle_${scale}'><svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" fill="none" viewBox="0 0 24 24"><path fill="${markerColor}" d="M11.969 2c-5.52 0-10 4.48-10 10s4.48 10 10 10 10-4.48 10-10-4.47-10-10-10m.03 14.23c-2.34 0-4.23-1.89-4.23-4.23s1.89-4.23 4.23-4.23 4.23 1.89 4.23 4.23-1.89 4.23-4.23 4.23" /></svg></span>`}</span>${label ? `<span class='span_text_${themeClass}' style='font-size: ${fontSize}px'>${label}</span>` : ''}</div>`
+        `<div class="map-img ${fontClass} map-img--group-${group.count > 1 ? 'multiple' : 'single'}"><span class="map-marker-icon">${group.count > 1 ? `${groupCount}${statusDots}` : `<span class='span_svg_circle_${scale}'><svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" fill="none" viewBox="0 0 24 24"><path fill="${markerColor}" d="M11.969 2c-5.52 0-10 4.48-10 10s4.48 10 10 10 10-4.48 10-10-4.47-10-10-10m.03 14.23c-2.34 0-4.23-1.89-4.23-4.23s1.89-4.23 4.23-4.23 4.23 1.89 4.23 4.23-1.89 4.23-4.23 4.23" /></svg></span>`}</span>${caption}</div>`
       ),
-    [
-      fontClass,
-      fontSize,
-      group.count,
-      groupCount,
-      label,
-      markerColor,
-      scale,
-      statusDots,
-      themeClass,
-      yMapsApi,
-    ]
+    [caption, fontClass, group.count, groupCount, markerColor, scale, statusDots, yMapsApi]
   );
 
   const locationLayout = useMemo(
     () =>
       createMeasuredIconLayout(
         yMapsApi,
-        `<div class="map-img ${fontClass} map-img--group-${group.count > 1 ? 'multiple' : 'single'}"><span class="map-marker-icon">${group.count > 1 ? `${groupCount}${statusDots}` : `<span class='span_svg_loc_${scale}'><svg xmlns="http://www.w3.org/2000/svg" xmlSpace="preserve" id="Layer_1" width="80" height="80" version="1" viewBox="0 0 64 64"><path fill="${markerColor}" d="M32 0C18.746 0 8 10.746 8 24c0 5.219 1.711 10.008 4.555 13.93.051.094.059.199.117.289l16 24a4 4 0 0 0 6.656 0l16-24c.059-.09.066-.195.117-.289C54.289 34.008 56 29.219 56 24 56 10.746 45.254 0 32 0m0 32a8 8 0 1 1 0-16 8 8 0 0 1 0 16" /></svg></span>`}</span>${label ? `<span class='span_text_${themeClass}' style='font-size: ${fontSize}px'>${label}</span>` : ''}</div>`
+        `<div class="map-img ${fontClass} map-img--group-${group.count > 1 ? 'multiple' : 'single'}"><span class="map-marker-icon">${group.count > 1 ? `${groupCount}${statusDots}` : `<span class='span_svg_loc_${scale}'><svg xmlns="http://www.w3.org/2000/svg" xmlSpace="preserve" id="Layer_1" width="80" height="80" version="1" viewBox="0 0 64 64"><path fill="${markerColor}" d="M32 0C18.746 0 8 10.746 8 24c0 5.219 1.711 10.008 4.555 13.93.051.094.059.199.117.289l16 24a4 4 0 0 0 6.656 0l16-24c.059-.09.066-.195.117-.289C54.289 34.008 56 29.219 56 24 56 10.746 45.254 0 32 0m0 32a8 8 0 1 1 0-16 8 8 0 0 1 0 16" /></svg></span>`}</span>${caption}</div>`
       ),
-    [
-      fontClass,
-      fontSize,
-      group.count,
-      groupCount,
-      label,
-      markerColor,
-      scale,
-      statusDots,
-      themeClass,
-      yMapsApi,
-    ]
+    [caption, fontClass, group.count, groupCount, markerColor, scale, statusDots, yMapsApi]
   );
 
-  const lat = Number(item?.xy?.latitude);
-  const lon = Number(item?.xy?.longitude);
-  const geometry =
-    Number.isFinite(lat) && Number.isFinite(lon) ? ([lat, lon] as [number, number]) : undefined;
+  const openMarker = () => showOrdersMap(group.orders.map((order) => order.id));
+  const iconOffset = [0, group.offsetY ?? 0];
   const markerRevision = JSON.stringify([
     group.count,
-    label,
+    caption,
     markerColor,
     item.close_time_ ? 1 : 0,
     scale,
@@ -334,21 +322,15 @@ const OrdersMapPoint = memo(function OrdersMapPoint({
     fontSize,
   ]);
 
-  if (!geometry) {
-    return null;
-  }
-
   if (theme !== 'classic' || group.count > 1) {
     return (
       <Placemark
         key={markerRevision}
-        geometry={geometry}
-        onClick={() => showOrdersMap(item.id)}
-        instanceRef={(ref: any) => {
-          ref?.events.add('click', () => showOrdersMap(item.id));
-        }}
+        geometry={group.coordinate}
+        onClick={openMarker}
         options={
           {
+            iconOffset,
             iconLayout: !item.close_time_ ? circleLayout : locationLayout,
           } as any
         }
@@ -359,13 +341,11 @@ const OrdersMapPoint = memo(function OrdersMapPoint({
   return (
     <Placemark
       key={markerRevision}
-      geometry={geometry}
-      onClick={() => showOrdersMap(item.id)}
+      geometry={group.coordinate}
+      onClick={openMarker}
       properties={{ iconCaption: rawLabel }}
-      instanceRef={(ref: any) => {
-        ref?.events.add('click', () => showOrdersMap(item.id));
-      }}
       options={{
+        iconOffset,
         preset:
           parseInt(`${item?.status_order}`, 10) === 6
             ? 'islands#blueDotIcon'
@@ -748,9 +728,14 @@ export function OrdersMapScreen() {
     orders.type.id,
     recommendationOrderTypeId,
   ]);
-  const groups = useMemo(
+  const houseGroups = useMemo(
     () => groupOrdersByMapLocation(visibleMarkerOrders, orders.type.id === 5),
     [orders.type.id, visibleMarkerOrders]
+  );
+  const showEntrances = isOnline && (viewport?.zoom ?? 0) >= ENTRANCE_ZOOM;
+  const groups = useMemo(
+    () => (showEntrances ? splitGroupsByEntrance(houseGroups) : houseGroups),
+    [houseGroups, showEntrances]
   );
   const hasMounted = useSyncExternalStore(
     subscribeToClientMount,
@@ -874,7 +859,7 @@ export function OrdersMapScreen() {
 
         <OrdersOfflineMap
           pointId={pointId}
-          groups={groups}
+          groups={houseGroups}
           home={orders.home}
           dark={isDarkMap}
           theme={resolveMarkerTheme(header.theme, isDarkMap)}

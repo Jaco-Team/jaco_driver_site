@@ -5,6 +5,8 @@ export type MapBounds = [[number, number], [number, number]];
 export interface MapViewport {
   bounds: MapBounds;
   center: [number, number];
+  /** Yandex zoom level, including when the viewport comes from MapLibre. */
+  zoom: number;
 }
 
 export interface MapEdgeIndicator {

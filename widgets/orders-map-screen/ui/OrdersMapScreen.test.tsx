@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type React from 'react';
 
@@ -129,9 +129,16 @@ vi.mock('@pbe/react-yandex-maps', async () => {
     Placemark: ({
       onClick,
       options,
+      geometry,
     }: {
       onClick?: () => void;
-      options?: { zIndex?: number; zIndexHover?: number; zIndexActive?: number };
+      geometry?: number[];
+      options?: {
+        zIndex?: number;
+        zIndexHover?: number;
+        zIndexActive?: number;
+        iconOffset?: number[];
+      };
     }) => {
       useEffect(() => {
         mocks.placemarkMount();
@@ -143,6 +150,8 @@ vi.mock('@pbe/react-yandex-maps', async () => {
         <button
           type="button"
           data-testid="placemark"
+          data-coordinate={geometry?.join(',')}
+          data-offset-y={options?.iconOffset?.[1]}
           data-z-index={options?.zIndex}
           data-z-index-hover={options?.zIndexHover}
           data-z-index-active={options?.zIndexActive}
@@ -234,6 +243,7 @@ vi.mock('@/widgets/order/ui/components/OrderConfirmModal', () => ({
 describe('OrdersMapScreen', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getZoom.mockReturnValue(12);
     mocks.orderState.type = { id: 1, text: 'Активные' };
     mocks.orderState.orders = [];
     mocks.orderState.update_interval = 30;
@@ -386,6 +396,81 @@ describe('OrdersMapScreen', () => {
       .filter((template) => template.includes('map-marker-cluster'));
     expect(groupedTemplates).not.toHaveLength(0);
     expect(groupedTemplates.every((template) => !template.includes('span_text_'))).toBe(true);
+  });
+
+  it('splits the house on zoom, follows order refreshes and opens only the visible marker', () => {
+    mocks.headerState.is_scaleMap = false;
+    const house = { house_group_key: 'house-1', addr: 'улица Мира, 89' };
+    mocks.orderState.orders = [
+      { ...house, id: 1, pd: '7', point_text: '20:12', xy: { latitude: 55.7, longitude: 37.6 } },
+      { ...house, id: 2, pd: '6', xy: { latitude: 55.7, longitude: 37.601 } },
+    ];
+    const { rerender } = render(<OrdersMapScreen />);
+    const markers = () =>
+      screen.getAllByTestId('placemark').filter((marker) => !marker.hasAttribute('data-z-index'));
+    const changeZoom = (zoom: number) => {
+      mocks.getZoom.mockReturnValue(zoom);
+      act(() => {
+        for (const [event, listener] of mocks.eventsAdd.mock.calls) {
+          if (event === 'boundschange') listener();
+        }
+      });
+    };
+
+    expect(markers()).toHaveLength(1);
+    fireEvent.click(markers()[0]);
+    expect(mocks.orderState.showOrdersMap).toHaveBeenLastCalledWith([1, 2]);
+    changeZoom(18);
+    expect(markers()).toHaveLength(2);
+    expect(mocks.createClass).toHaveBeenCalledWith(
+      expect.stringContaining('map-caption-left'),
+      expect.any(Object)
+    );
+    expect(markers()[0]).toHaveAttribute('data-coordinate', '55.7,37.6');
+    expect(markers()[1]).toHaveAttribute('data-coordinate', '55.7,37.601');
+    fireEvent.click(markers()[1]);
+    expect(mocks.orderState.showOrdersMap).toHaveBeenLastCalledWith([2]);
+
+    mocks.orderState.orders = [
+      ...mocks.orderState.orders,
+      { ...mocks.orderState.orders[1], id: 3 },
+    ];
+    rerender(<OrdersMapScreen />);
+    expect(markers()).toHaveLength(2);
+    fireEvent.click(markers()[1]);
+    expect(mocks.orderState.showOrdersMap).toHaveBeenLastCalledWith([2, 3]);
+    changeZoom(17);
+    expect(markers()).toHaveLength(1);
+    fireEvent.click(markers()[0]);
+    expect(mocks.orderState.showOrdersMap).toHaveBeenLastCalledWith([1, 2, 3]);
+    expect(mocks.orderState.getOrders).not.toHaveBeenCalled();
+    expect(mocks.setZoom).not.toHaveBeenCalled();
+  });
+
+  it('shows an edge hint when only one entrance is outside the visible area', () => {
+    mocks.getZoom.mockReturnValue(18);
+    mocks.orderState.orders = [
+      { id: 1, house_group_key: 'h', pd: '7', xy: { latitude: 55.7, longitude: 37.6999 } },
+      { id: 2, house_group_key: 'h', pd: '6', xy: { latitude: 55.7, longitude: 37.7001 } },
+    ];
+    render(<OrdersMapScreen />);
+    fireEvent.click(screen.getByRole('button', { name: /Показать 1 заказ,/ }));
+    expect(mocks.setCenter).toHaveBeenLastCalledWith([55.7, 37.7001]);
+  });
+
+  it('offsets coincident entrances at the initial close zoom', () => {
+    mocks.getZoom.mockReturnValue(19);
+    const xy = { latitude: 55.7, longitude: 37.6 };
+    mocks.orderState.orders = [
+      { id: 1, pd: '7', xy },
+      { id: 2, pd: '6', xy },
+    ];
+    render(<OrdersMapScreen />);
+    const pins = screen
+      .getAllByTestId('placemark')
+      .filter((pin) => pin.hasAttribute('data-offset-y'));
+    expect(pins).toHaveLength(2);
+    expect(pins[0].dataset.offsetY).not.toBe(pins[1].dataset.offsetY);
   });
 
   it('recreates an order placemark when its remaining-time label changes', () => {
