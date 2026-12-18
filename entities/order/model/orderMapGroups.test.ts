@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Order } from './order.types';
-import { getOrderMarkerColor, groupOrdersByMapLocation } from './orderMapGroups';
+import {
+  getOrderMarkerColor,
+  groupOrdersByMapLocation,
+  splitGroupsByEntrance,
+} from './orderMapGroups';
 
 const order = {
   id: 1,
@@ -8,6 +12,83 @@ const order = {
   color: '#a9203e',
   xy: { latitude: 53.2, longitude: 50.1 },
 } as Order;
+
+describe('order map entrances', () => {
+  const first = { ...order, house_group_key: 'house-1', pd: '7', to_time_sec: 500 };
+  const second = { ...first, id: 2, pd: '6', xy: { latitude: 53.2001, longitude: 50.101 } };
+
+  it('keeps orders of the same entrance together with its own urgent point and colors', () => {
+    const urgent = {
+      ...second,
+      id: 3,
+      pd: ' 06 ',
+      to_time_sec: 60,
+      color: '#42627d',
+      xy: { latitude: 53.2002, longitude: 50.101 },
+    };
+    const houses = groupOrdersByMapLocation([first, second, urgent], true);
+    const markers = splitGroupsByEntrance(houses);
+
+    expect(markers.map((group) => group.count)).toEqual([1, 2]);
+    expect(markers[0].coordinate).toEqual([53.2, 50.1]);
+    expect(markers[1]).toMatchObject({
+      coordinate: [53.2002, 50.101],
+      representative: urgent,
+      orders: [second, urgent],
+      statusColors: ['#a9203e', '#42627d'],
+    });
+    expect(houses).toHaveLength(1);
+    expect(houses[0].count).toBe(3);
+    expect(houses[0].offsetY).toBeUndefined();
+  });
+
+  it('groups unknown entrances by coordinates without assigning a known number', () => {
+    const houses = groupOrdersByMapLocation([
+      first,
+      { ...first, id: 2, pd: '' },
+      { ...first, id: 3, pd: '0' },
+      { ...second, id: 4, pd: ' ' },
+    ]);
+    expect(splitGroupsByEntrance(houses).map((group) => group.orders.map(({ id }) => id))).toEqual([
+      [1],
+      [2, 3],
+      [4],
+    ]);
+  });
+
+  it.each(['house-1', null])('separates co-located pins without moving orders (%s)', (key) => {
+    const orders = [
+      { ...first, house_group_key: key },
+      { ...second, house_group_key: key, xy: first.xy },
+    ];
+    const houses = groupOrdersByMapLocation(orders);
+    const markers = splitGroupsByEntrance(houses);
+    const reversed = splitGroupsByEntrance(groupOrdersByMapLocation([...orders].reverse()));
+    expect(houses).toHaveLength(1);
+    expect(markers).toHaveLength(2);
+    expect(markers[0].offsetY).toBeGreaterThan(0);
+    expect(markers[1].offsetY).toBeLessThan(0);
+    expect(markers[0].offsetY).toBe(reversed[1].offsetY);
+    expect(markers.map((group) => group.coordinate)).toEqual([
+      [53.2, 50.1],
+      [53.2, 50.1],
+    ]);
+  });
+
+  it('places captions around adjacent entrances in geographic order without moving pins', () => {
+    const east = { ...second, xy: { latitude: 53.2, longitude: 50.1008 } };
+    const middle = { ...first, id: 3, pd: '5', xy: { latitude: 53.2, longitude: 50.1004 } };
+    const groups = splitGroupsByEntrance(groupOrdersByMapLocation([east, first, middle]));
+    expect(groups.map((group) => group.labelPosition)).toEqual([undefined, 'left', 'above']);
+    expect(groups.every((group) => group.offsetY === undefined)).toBe(true);
+    expect(groups[1].coordinate).toEqual([53.2, 50.1]);
+  });
+
+  it('keeps matching entrance numbers of different localities separate', () => {
+    const houses = groupOrdersByMapLocation([first, { ...first, id: 2, house_group_key: 'other' }]);
+    expect(splitGroupsByEntrance(houses)).toHaveLength(2);
+  });
+});
 
 describe('order map colors', () => {
   it('groups one house with different entrance coordinates and keeps each order time', () => {

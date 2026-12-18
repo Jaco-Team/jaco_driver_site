@@ -601,6 +601,23 @@ describe('orders store actions', () => {
     expect(useOrdersStore.getState().isOpenOrderMap).toBe(true);
   });
 
+  it('opens only current orders of the clicked marker, including a single entrance', () => {
+    const order = { house_group_key: 'house-1', drink_list: [], et: '', kv: '', comment: '' };
+    const orders = [
+      { ...order, id: 1, pd: '7' },
+      { ...order, id: 2, pd: '6' },
+      { ...order, id: 3, pd: '6' },
+      { ...order, id: 4, pd: '6' },
+    ];
+    useOrdersStore.setState({ orders, showOrders: [], isOpenOrderMap: false });
+    const { showOrdersMap } = useOrdersStore.getState();
+    showOrdersMap([1]);
+    expect(useOrdersStore.getState().showOrders).toEqual([orders[0]]);
+    showOrdersMap([2, 3, 99]);
+    expect(useOrdersStore.getState().showOrders).toEqual([orders[1], orders[2]]);
+    expect(useOrdersStore.getState().isOpenOrderMap).toBe(true);
+  });
+
   it('opens the whole house group while keeping another house out of the selection', () => {
     useOrdersStore.setState({
       orders: [

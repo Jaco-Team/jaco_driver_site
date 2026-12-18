@@ -233,7 +233,7 @@ interface OrdersStore {
   set_type_location: () => void;
   showLocationDriver: () => Promise<void>;
   MyCurrentLocation: (options?: { silent?: boolean }) => Promise<void>;
-  showOrdersMap: (id: number | string) => void;
+  showOrdersMap: (selection: number | string | number[]) => void;
   setType: (type: OrderType, pointId?: number) => void;
   switchPoint: (pointId: number | null) => void;
   setCloseMenu: () => void;
@@ -1060,20 +1060,28 @@ export const useOrdersStore = createWithEqualityFn<OrdersStore>((set, get) => {
       }
     },
 
-    showOrdersMap: (id) => {
-      const idNum = typeof id === 'string' ? parseInt(id, 10) : id;
-      if (idNum === -1) return;
-
-      const order = get().orders.find((item) => item.id === idNum);
-      if (order) {
+    showOrdersMap: (selection) => {
+      const { orders } = get();
+      let showOrders: Order[];
+      if (Array.isArray(selection)) {
+        // Use the clicked marker's membership, even when other orders at the
+        // same house are hidden by the route or belong to another entrance.
+        const ids = new Set(selection);
+        showOrders = orders.filter((item) => ids.has(item.id));
+      } else {
+        // The fallback list has no zoom and opens a whole house by its representative.
+        const id = typeof selection === 'string' ? parseInt(selection, 10) : selection;
+        const order = orders.find((item) => item.id === id);
+        if (!order || id === -1) return;
         const locationKey = getOrderMapLocationKey(order);
-        const newOrders = locationKey
-          ? get().orders.filter((item) => getOrderMapLocationKey(item) === locationKey)
+        showOrders = locationKey
+          ? orders.filter((item) => getOrderMapLocationKey(item) === locationKey)
           : [order];
-
-        log('order_map_open', 'Открытие заказа на карте');
-        set({ showOrders: newOrders, isOpenOrderMap: true });
       }
+
+      if (!showOrders.length) return;
+      log('order_map_open', 'Открытие заказа на карте');
+      set({ showOrders, isOpenOrderMap: true });
     },
 
     setType: (type) => {
