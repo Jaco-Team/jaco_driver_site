@@ -103,15 +103,17 @@ vi.mock('@pbe/react-yandex-maps', async () => {
   const { useEffect } = await vi.importActual<typeof import('react')>('react');
 
   return {
-    YMaps: ({ children }: { children: React.ReactNode }) => (
-      <div data-testid="ymaps">{children}</div>
-    ),
+    YMaps: ({ children }: { children: React.ReactNode }) => <>{children}</>,
     Map: ({
       children,
+      className,
+      style,
       instanceRef,
       options,
     }: {
       children: React.ReactNode;
+      className?: string;
+      style?: React.CSSProperties;
       instanceRef?: (ref: any) => void;
       options?: { suppressMapOpenBlock?: boolean; autoFitToViewport?: string };
     }) => {
@@ -124,6 +126,8 @@ vi.mock('@pbe/react-yandex-maps', async () => {
       return (
         <div
           data-testid="map"
+          className={className}
+          style={style}
           data-suppress-map-open-block={options?.suppressMapOpenBlock}
           data-auto-fit-to-viewport={options?.autoFitToViewport}
         >
@@ -704,5 +708,24 @@ describe('OrdersMapScreen', () => {
     unmount();
     expect(document.documentElement.dataset.mapFullscreen).toBeUndefined();
     rafSpy.mockRestore();
+  });
+
+  it('scopes full-size map canvas sizing to the map container without stretching sibling zoom controls', async () => {
+    const path = await import('node:path');
+    const sass = await import('sass');
+    const compiledCss = sass.compile(path.resolve(process.cwd(), 'styles/map.scss')).css;
+
+    expect(compiledCss).not.toMatch(/\.orders-map-stage__online-map\s*>\s*div\b/);
+    expect(compiledCss).toMatch(/\.orders-map-stage__canvas\s*\{[^}]*width:\s*100%/);
+    expect(compiledCss).toMatch(/\.orders-map-zoom\s*\{[^}]*right:\s*16px;[^}]*width:\s*44px;/);
+
+    const { container } = render(<OrdersMapScreen />);
+    const mapCanvas = screen.getByTestId('map');
+    const zoomControl = container.querySelector('.orders-map-zoom');
+
+    expect(mapCanvas).toHaveClass('orders-map-stage__canvas');
+    expect(zoomControl).not.toBeNull();
+    expect(zoomControl?.parentElement).toBe(mapCanvas.parentElement);
+    expect(zoomControl).not.toHaveClass('orders-map-stage__canvas');
   });
 });

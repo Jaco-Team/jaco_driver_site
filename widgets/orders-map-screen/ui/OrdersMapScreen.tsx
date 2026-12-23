@@ -997,7 +997,8 @@ export function OrdersMapScreen() {
                   }
                   width="100%"
                   height="100%"
-                  style={{ height: '100%' }}
+                  className="orders-map-stage__canvas"
+                  style={{ width: '100%', height: '100%' }}
                   modules={['traffic.provider.Actual']}
                 >
                   <OrdersMapObjects
