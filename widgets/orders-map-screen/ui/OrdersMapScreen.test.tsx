@@ -88,6 +88,7 @@ const mocks = vi.hoisted(() => {
     loadOfflineMapRuntime: vi.fn().mockResolvedValue(undefined),
     isOnline: true,
     mapInstance: {
+      container: { fitToViewport: vi.fn() },
       setCenter,
       getBounds,
       getCenter,
@@ -112,7 +113,7 @@ vi.mock('@pbe/react-yandex-maps', async () => {
     }: {
       children: React.ReactNode;
       instanceRef?: (ref: any) => void;
-      options?: { suppressMapOpenBlock?: boolean };
+      options?: { suppressMapOpenBlock?: boolean; autoFitToViewport?: string };
     }) => {
       useEffect(() => {
         instanceRef?.(mocks.mapInstance);
@@ -121,7 +122,11 @@ vi.mock('@pbe/react-yandex-maps', async () => {
       }, [instanceRef]);
 
       return (
-        <div data-testid="map" data-suppress-map-open-block={options?.suppressMapOpenBlock}>
+        <div
+          data-testid="map"
+          data-suppress-map-open-block={options?.suppressMapOpenBlock}
+          data-auto-fit-to-viewport={options?.autoFitToViewport}
+        >
           {children}
         </div>
       );
@@ -227,11 +232,18 @@ vi.mock('@/shared/lib/offline/offlineMapRuntime', () => ({
 }));
 
 vi.mock('./OrdersOfflineMap', () => ({
-  OrdersOfflineMap: ({ onOpenOrders }: { onOpenOrders: (id: number) => void }) => (
+  OrdersOfflineMap: ({
+    onOpenOrders,
+    children,
+  }: {
+    onOpenOrders: (id: number) => void;
+    children?: React.ReactNode;
+  }) => (
     <div data-testid="offline-map">
       <button type="button" onClick={() => onOpenOrders(7)}>
         Открыть сохранённый заказ
       </button>
+      {children}
     </div>
   ),
 }));
@@ -655,5 +667,42 @@ describe('OrdersMapScreen', () => {
 
     expect(screen.queryByTestId('offline-map')).not.toBeInTheDocument();
     expect(screen.getByTestId('map')).toBeInTheDocument();
+  });
+
+  it('keeps bottom controls inside the fixed map stage and fits Yandex map on viewport resize', () => {
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        callback(0);
+        return 1;
+      });
+    mocks.mapInstance.container.fitToViewport.mockClear();
+
+    const { container, rerender, unmount } = render(<OrdersMapScreen />);
+
+    expect(document.documentElement.dataset.mapFullscreen).toBe('true');
+    expect(screen.getByTestId('map')).toHaveAttribute('data-auto-fit-to-viewport', 'always');
+
+    const onlineStage = container.querySelector('.orders-map-stage');
+    expect(onlineStage?.querySelector('.orders-map-type-controls')).not.toBeNull();
+    expect(onlineStage?.querySelector('.orders-map-limit-controls')).not.toBeNull();
+
+    const callsBeforeResize = mocks.mapInstance.container.fitToViewport.mock.calls.length;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(mocks.mapInstance.container.fitToViewport.mock.calls.length).toBeGreaterThan(
+      callsBeforeResize
+    );
+
+    mocks.isOnline = false;
+    rerender(<OrdersMapScreen />);
+    const offlineStage = screen.getByTestId('offline-map');
+    expect(offlineStage.querySelector('.orders-map-type-controls--offline')).not.toBeNull();
+    expect(offlineStage.querySelector('.orders-map-limit-controls')).not.toBeNull();
+
+    unmount();
+    expect(document.documentElement.dataset.mapFullscreen).toBeUndefined();
+    rafSpy.mockRestore();
   });
 });

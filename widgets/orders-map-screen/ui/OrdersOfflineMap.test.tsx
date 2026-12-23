@@ -208,7 +208,20 @@ describe('OrdersOfflineMap runtime', () => {
       })
     );
     expect(handle.updateGroups).toHaveBeenLastCalledWith([
-      expect.objectContaining({ labelPosition: 'above', count: 2 }),
+      expect.objectContaining({ labelPosition: undefined, count: 2 }),
+    ]);
+    act(() =>
+      onViewportChange({
+        bounds: [
+          [53.518, 49.4168],
+          [53.522, 49.4208],
+        ],
+        center: [53.52, 49.4188],
+        zoom: 17,
+      })
+    );
+    expect(handle.updateGroups).toHaveBeenLastCalledWith([
+      expect.objectContaining({ labelPosition: 'left', count: 2 }),
     ]);
     zoomTo(18);
     expect(handle.updateGroups).toHaveBeenLastCalledWith([

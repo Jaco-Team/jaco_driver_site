@@ -58,9 +58,9 @@ export function OrdersMapOfflineList({
       className={roboto.variable}
       data-testid="orders-map-offline-list"
       sx={{
-        minHeight: '100vh',
+        minHeight: '100%',
         px: 2,
-        pt: 2,
+        pt: 'calc(env(safe-area-inset-top, 0px) + 56px)',
         pb: 'calc(env(safe-area-inset-bottom, 0px) + 170px)',
         bgcolor: 'background.default',
       }}

@@ -366,12 +366,12 @@
 }
 
 .orders-map-stage {
-  position: relative;
+  --map-top-safe-area: env(safe-area-inset-top, 0px);
+  --map-bottom-controls-offset: max(36px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+  position: fixed;
+  inset: 0;
   width: 100%;
-  height: 100vh;
-  min-height: 100vh;
-  height: 100dvh;
-  min-height: 100dvh;
+  height: 100%;
   overflow: hidden;
   background: var(--app-background);
 }
@@ -384,6 +384,11 @@
 .orders-map-stage__online-map {
   position: absolute;
   inset: 0;
+
+  & > div {
+    width: 100%;
+    height: 100%;
+  }
 }
 
 .orders-map-stage__loading {
@@ -409,7 +414,7 @@
 .orders-map-ai-control {
   position: absolute;
   z-index: 101;
-  top: 72px;
+  top: calc(72px + var(--map-top-safe-area, 0px));
   left: 50%;
   width: min(420px, calc(100% - 128px)) !important;
   transform: translateX(-50%);
@@ -437,7 +442,7 @@
 .orders-map-traffic {
   position: absolute;
   z-index: 3;
-  top: 124px;
+  top: calc(124px + var(--map-top-safe-area, 0px));
   right: 16px;
   display: grid;
   width: 44px;
@@ -467,13 +472,16 @@
 .orders-map-zoom {
   position: absolute;
   z-index: 3;
-  top: 192px;
+  top: calc(192px + var(--map-top-safe-area, 0px));
   right: 16px;
   display: grid;
   width: 44px;
   height: min(
     clamp(190px, 32dvh, 300px),
-    max(80px, calc(100dvh - 400px - env(safe-area-inset-bottom, 0px)))
+    max(
+      80px,
+      calc(100% - 372px - var(--map-top-safe-area, 0px) - var(--map-bottom-controls-offset, 36px))
+    )
   );
   place-items: center;
 
@@ -512,7 +520,7 @@
 .orders-map-refresh {
   position: absolute;
   z-index: 100;
-  bottom: calc(152px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--map-bottom-controls-offset, 36px) + 92px);
   right: 16px;
   display: grid;
   box-sizing: border-box;
@@ -570,12 +578,12 @@
 }
 
 .orders-offline-map-stage {
-  position: relative;
+  --map-top-safe-area: env(safe-area-inset-top, 0px);
+  --map-bottom-controls-offset: max(36px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+  position: fixed;
+  inset: 0;
   width: 100%;
-  height: 100vh;
-  min-height: 100vh;
-  height: 100dvh;
-  min-height: 100dvh;
+  height: 100%;
   overflow: hidden;
   background: var(--app-background);
 }
@@ -782,7 +790,10 @@
 .orders-map-type-controls {
   position: absolute;
   z-index: 100;
-  bottom: calc(50px + env(safe-area-inset-bottom));
+  bottom: var(
+    --map-bottom-controls-offset,
+    max(36px, calc(env(safe-area-inset-bottom, 0px) + 12px))
+  );
   left: 5%;
   display: flex;
   width: 90%;
@@ -808,21 +819,28 @@
 .orders-map-limit-controls {
   position: absolute;
   z-index: 100;
-  bottom: calc(114px + env(safe-area-inset-bottom));
+  bottom: calc(var(--map-bottom-controls-offset, 36px) + 58px);
   left: 5%;
   display: flex;
   width: 90%;
   justify-content: space-around;
+  pointer-events: none;
 }
 
 .offline-map-zoom {
   position: absolute;
   z-index: 20;
-  top: 192px;
+  top: calc(192px + var(--map-top-safe-area, 0px));
   right: 16px;
   display: grid;
   width: 44px;
-  height: clamp(190px, 32dvh, 300px);
+  height: min(
+    clamp(190px, 32dvh, 300px),
+    max(
+      80px,
+      calc(100% - 372px - var(--map-top-safe-area, 0px) - var(--map-bottom-controls-offset, 36px))
+    )
+  );
   place-items: center;
   pointer-events: auto;
   user-select: none;
@@ -890,7 +908,7 @@
 .offline-map-attribution {
   position: absolute;
   z-index: 20;
-  bottom: 6px;
+  bottom: calc(6px + env(safe-area-inset-bottom, 0px));
   left: 6px;
   display: flex;
   align-items: center;
@@ -922,9 +940,9 @@
 .orders-map-compass {
   position: absolute;
   z-index: 80;
-  top: 92px;
+  top: calc(92px + var(--map-top-safe-area, 0px));
   right: 68px;
-  bottom: calc(145px + env(safe-area-inset-bottom));
+  bottom: calc(var(--map-bottom-controls-offset, 36px) + 92px);
   left: 14px;
   pointer-events: none;
 }
@@ -1017,7 +1035,7 @@
 .location_svg {
   position: absolute;
   z-index: 100;
-  top: 72px;
+  top: calc(72px + var(--map-top-safe-area, 0px));
   right: 16px;
 
   & button {
@@ -1035,9 +1053,9 @@
 
 @media (max-width: 599px) {
   .orders-map-compass {
-    top: 78px;
+    top: calc(78px + var(--map-top-safe-area, 0px));
     right: 62px;
-    bottom: calc(140px + env(safe-area-inset-bottom));
+    bottom: calc(var(--map-bottom-controls-offset, 36px) + 88px);
     left: 10px;
   }
 

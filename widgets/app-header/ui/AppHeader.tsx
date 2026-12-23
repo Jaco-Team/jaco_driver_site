@@ -881,6 +881,7 @@ export function AppHeader() {
     <Box>
       <AppBar
         sx={{
+          pt: 'env(safe-area-inset-top, 0px)',
           backgroundColor: (theme) =>
             theme.palette.mode === 'dark' ? appDarkPalette.brandHeader : appPalette.brand,
           backgroundImage: 'none',
@@ -975,7 +976,9 @@ export function AppHeader() {
         )}
       </AppBar>
 
-      {!isOnline && <Box aria-hidden="true" sx={{ height: '48px' }} />}
+      {!isOnline && pathname !== '/map_orders' && (
+        <Box aria-hidden="true" sx={{ height: '48px' }} />
+      )}
 
       <OrderMapDrawer />
       <OrderTypeDrawer />
