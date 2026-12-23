@@ -215,7 +215,7 @@ function MyApp(props: MyAppProps) {
   return (
     <AppCacheProvider emotionCache={emotionCache}>
       <Head>
-        <meta name="viewport" content="initial-scale=1, width=device-width" />
+        <meta name="viewport" content="initial-scale=1, width=device-width, viewport-fit=cover" />
       </Head>
       <ThemeProvider theme={muiTheme}>
         <CssBaseline enableColorScheme />

@@ -64,6 +64,7 @@ type YMapsTemplateApi = {
 };
 
 type LegacyMapInstance = {
+  container?: { fitToViewport?: () => void };
   getZoom: () => number;
   setZoom: (zoom: number, options?: { duration?: number }) => void;
   events: {
@@ -607,21 +608,23 @@ function OrdersMapRefreshButton() {
   );
 }
 
-function OrdersMapOfflineControls({
+function OrdersMapBottomControls({
   orders,
   globalFontSize,
   iconColor,
   activeTypeColor,
+  offline = false,
 }: {
   orders: ReturnType<typeof useOrdersMapScreen>['orders'];
   globalFontSize: number;
   iconColor: string;
   activeTypeColor: string;
+  offline?: boolean;
 }) {
   return (
     <>
       <div
-        className="orders-map-type-controls orders-map-type-controls--offline"
+        className={`orders-map-type-controls${offline ? ' orders-map-type-controls--offline' : ''}`}
         style={{ fontSize: globalFontSize }}
       >
         <Button
@@ -748,11 +751,64 @@ export function OrdersMapScreen() {
   const [onlineMapReady, setOnlineMapReady] = useState(false);
   const [onlineMapError, setOnlineMapError] = useState<string | null>(null);
   const [onlineMapInstance, setOnlineMapInstance] = useState<LegacyMapInstance | null>(null);
+  const mapStageRef = useRef<HTMLDivElement | null>(null);
   const onlineMapReadyTimerRef = useRef<number | null>(null);
   const canResetRecommendationOnUnmountRef = useRef(false);
   const isDarkMap = header.darkTheme;
   const activeTypeColor = header.darkTheme ? appDarkSuccessPalette.text : 'green';
   const isOfflineFallback = hasMounted && !isOnline;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return undefined;
+    }
+
+    window.scrollTo?.(0, 0);
+    document.documentElement.dataset.mapFullscreen = 'true';
+
+    return () => {
+      delete document.documentElement.dataset.mapFullscreen;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!onlineMapInstance || typeof window === 'undefined') {
+      return undefined;
+    }
+
+    let resizeFrame: number | null = null;
+    const scheduleFit = () => {
+      if (resizeFrame !== null) {
+        window.cancelAnimationFrame(resizeFrame);
+      }
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = null;
+        onlineMapInstance.container?.fitToViewport?.();
+      });
+    };
+
+    const stage = mapStageRef.current;
+    const resizeObserver =
+      stage && typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleFit) : null;
+    if (stage) {
+      resizeObserver?.observe(stage);
+    }
+
+    window.addEventListener('resize', scheduleFit);
+    window.addEventListener('orientationchange', scheduleFit);
+    const visualViewport = window.visualViewport;
+    visualViewport?.addEventListener('resize', scheduleFit);
+
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', scheduleFit);
+      window.removeEventListener('orientationchange', scheduleFit);
+      visualViewport?.removeEventListener('resize', scheduleFit);
+      if (resizeFrame !== null) {
+        window.cancelAnimationFrame(resizeFrame);
+      }
+    };
+  }, [onlineMapInstance]);
 
   useEffect(() => {
     if (!aiRecommendEnabled) resetOrderRecommendation();
@@ -872,14 +928,15 @@ export function OrdersMapScreen() {
           globalFontSize={header.globalFontSize}
           onOpenOrders={orders.showOrdersMap}
           onHomeClick={getHome}
-        />
-
-        <OrdersMapOfflineControls
-          orders={orders}
-          globalFontSize={header.globalFontSize}
-          iconColor={iconColor}
-          activeTypeColor={activeTypeColor}
-        />
+        >
+          <OrdersMapBottomControls
+            offline
+            orders={orders}
+            globalFontSize={header.globalFontSize}
+            iconColor={iconColor}
+            activeTypeColor={activeTypeColor}
+          />
+        </OrdersOfflineMap>
 
         <OrderConfirmModal
           open={orders.modalConfirm}
@@ -899,162 +956,118 @@ export function OrdersMapScreen() {
 
       <OrdersMapRasterFilter />
 
-      {orders.home ? (
-        <div className="orders-map-stage">
-          {!onlineMapReady && !orders.is_load ? (
-            <div className="orders-map-stage__loading">
-              {onlineMapError && onlineMapAttempt >= ONLINE_MAP_MAX_ATTEMPTS - 1 ? (
-                <Typography>{onlineMapError}</Typography>
-              ) : (
-                <CircularProgress aria-label="Загрузка карты" size={36} />
-              )}
-            </div>
-          ) : null}
+      <div ref={mapStageRef} className="orders-map-stage">
+        {orders.home ? (
+          <>
+            {!onlineMapReady && !orders.is_load ? (
+              <div className="orders-map-stage__loading">
+                {onlineMapError && onlineMapAttempt >= ONLINE_MAP_MAX_ATTEMPTS - 1 ? (
+                  <Typography>{onlineMapError}</Typography>
+                ) : (
+                  <CircularProgress aria-label="Загрузка карты" size={36} />
+                )}
+              </div>
+            ) : null}
 
-          <div
-            className={`orders-map-stage__map orders-map-stage__online-map${
-              onlineMapReady ? ' orders-map-stage__online-map--ready' : ''
-            }`}
-            data-map-theme={isDarkMap ? 'dark' : 'light'}
-            style={{
-              backgroundColor: isDarkMap ? '#2e3c4e' : undefined,
-            }}
-          >
-            <YMaps
-              key={`orders-online-map-${onlineMapAttempt}`}
-              query={{
-                lang: 'ru_RU',
-                ...(YANDEX_MAPS_API_KEY ? { apikey: YANDEX_MAPS_API_KEY } : {}),
+            <div
+              className={`orders-map-stage__map orders-map-stage__online-map${
+                onlineMapReady ? ' orders-map-stage__online-map--ready' : ''
+              }`}
+              data-map-theme={isDarkMap ? 'dark' : 'light'}
+              style={{
+                backgroundColor: isDarkMap ? '#2e3c4e' : undefined,
               }}
             >
-              <Map
-                key={`${onlineMapAttempt}:${orders.home.center.join(',')}`}
-                defaultState={orders.home as HomeLocation}
-                options={{ suppressMapOpenBlock: true }}
-                instanceRef={handleOnlineMapInstance}
-                onError={(error) =>
-                  setOnlineMapError(
-                    error instanceof Error ? error.message : 'Не удалось открыть карту'
-                  )
-                }
-                width="100%"
-                height="100%"
-                style={{ height: '100%' }}
-                modules={['traffic.provider.Actual']}
+              <YMaps
+                key={`orders-online-map-${onlineMapAttempt}`}
+                query={{
+                  lang: 'ru_RU',
+                  ...(YANDEX_MAPS_API_KEY ? { apikey: YANDEX_MAPS_API_KEY } : {}),
+                }}
               >
-                <OrdersMapObjects
-                  header={header}
-                  orders={orders}
-                  groups={groups}
-                  getHome={getHome}
-                />
-                {aiRecommendEnabled && orders.type.id === 1 ? (
-                  <ActiveOrderRecommendationMapLayer
-                    map={onlineMapInstance}
-                    orders={orders.orders}
-                    isDark={isDarkMap}
-                    orderTypeId={orders.type.id}
-                    mapScale={header.mapScale}
+                <Map
+                  key={`${onlineMapAttempt}:${orders.home.center.join(',')}`}
+                  defaultState={orders.home as HomeLocation}
+                  options={{ suppressMapOpenBlock: true, autoFitToViewport: 'always' }}
+                  instanceRef={handleOnlineMapInstance}
+                  onError={(error) =>
+                    setOnlineMapError(
+                      error instanceof Error ? error.message : 'Не удалось открыть карту'
+                    )
+                  }
+                  width="100%"
+                  height="100%"
+                  style={{ height: '100%' }}
+                  modules={['traffic.provider.Actual']}
+                >
+                  <OrdersMapObjects
+                    header={header}
+                    orders={orders}
+                    groups={groups}
+                    getHome={getHome}
                   />
-                ) : null}
-              </Map>
-              <OrdersMapOnlineControls
-                map={onlineMapInstance}
-                initialZoom={orders.home.zoom}
-                showZoomControls={header.is_scaleMap}
+                  {aiRecommendEnabled && orders.type.id === 1 ? (
+                    <ActiveOrderRecommendationMapLayer
+                      map={onlineMapInstance}
+                      orders={orders.orders}
+                      isDark={isDarkMap}
+                      orderTypeId={orders.type.id}
+                      mapScale={header.mapScale}
+                    />
+                  ) : null}
+                </Map>
+                <OrdersMapOnlineControls
+                  map={onlineMapInstance}
+                  initialZoom={orders.home.zoom}
+                  showZoomControls={header.is_scaleMap}
+                />
+              </YMaps>
+            </div>
+
+            <OrdersMapRefreshButton />
+
+            <div className="location_svg">
+              <Button onClick={orders.set_type_location} aria-label="Показать мою геопозицию">
+                {orders.type_location === 'location' ? (
+                  <LocationOnIcon style={{ color: iconColor }} />
+                ) : orders.type_location === 'watch' ? (
+                  <PinDropIcon style={{ color: iconColor }} />
+                ) : (
+                  <LocationOffIcon style={{ color: iconColor }} />
+                )}
+              </Button>
+            </div>
+
+            {mapHintsEnabled ? (
+              <OrdersMapCompass
+                groups={groups}
+                viewport={viewport}
+                globalFontSize={header.globalFontSize}
+                onCenter={centerOnCoordinate}
               />
-            </YMaps>
-          </div>
+            ) : null}
 
-          <OrdersMapRefreshButton />
-
-          <div className="location_svg">
-            <Button onClick={orders.set_type_location} aria-label="Показать мою геопозицию">
-              {orders.type_location === 'location' ? (
-                <LocationOnIcon style={{ color: iconColor }} />
-              ) : orders.type_location === 'watch' ? (
-                <PinDropIcon style={{ color: iconColor }} />
-              ) : (
-                <LocationOffIcon style={{ color: iconColor }} />
-              )}
-            </Button>
-          </div>
-
-          {mapHintsEnabled ? (
-            <OrdersMapCompass
-              groups={groups}
-              viewport={viewport}
-              globalFontSize={header.globalFontSize}
-              onCenter={centerOnCoordinate}
-            />
-          ) : null}
-
-          {aiRecommendEnabled && orders.type.id === 1 && (
-            <OrderRecommendationControl
-              surface="map"
-              orders={orders.orders}
-              pointId={pointId ? Number(pointId) : null}
-              limit={orders.limit || ''}
-              limitCount={orders.limit_count || ''}
-              globalFontSize={header.globalFontSize}
-              orderTypeId={orders.type.id}
-              disabled={orders.isClick || orders.is_load}
-            />
-          )}
-        </div>
-      ) : null}
-
-      <div className="orders-map-type-controls" style={{ fontSize: header.globalFontSize }}>
-        <Button
-          className="noselect"
-          style={{
-            flex: 3,
-            color: orders.type.id === 1 ? activeTypeColor : '#fff',
-            fontWeight: 'bold',
-          }}
-          onClick={() => orders.setType({ id: 1, text: 'Активные' }, -1)}
-        >
-          Активные
-        </Button>
-        <Button
-          className="noselect"
-          style={{
-            flex: 1,
-            color: orders.type.id === 2 ? activeTypeColor : '#fff',
-            fontWeight: 'bold',
-          }}
-          onClick={() => orders.setType({ id: 2, text: 'Мои отмеченные' }, -1)}
-        >
-          Мои
-        </Button>
-        <Button
-          className="noselect"
-          style={{
-            flex: 3,
-            color: orders.type.id === 5 ? activeTypeColor : '#fff',
-            fontWeight: 'bold',
-          }}
-          onClick={() => orders.setType({ id: 5, text: 'У других курьеров' }, -1)}
-        >
-          У других
-        </Button>
-      </div>
-
-      <div className="orders-map-limit-controls">
-        <Typography
-          style={{ fontSize: header.globalFontSize, fontWeight: 'bold', color: iconColor }}
-          component="span"
-        >
-          {orders.limit}
-        </Typography>
-        {orders.limit_count?.length > 0 ? (
-          <Typography
-            style={{ fontSize: header.globalFontSize, fontWeight: 'bold', color: iconColor }}
-            component="span"
-          >
-            {orders.limit_count}
-          </Typography>
+            {aiRecommendEnabled && orders.type.id === 1 && (
+              <OrderRecommendationControl
+                surface="map"
+                orders={orders.orders}
+                pointId={pointId ? Number(pointId) : null}
+                limit={orders.limit || ''}
+                limitCount={orders.limit_count || ''}
+                globalFontSize={header.globalFontSize}
+                orderTypeId={orders.type.id}
+                disabled={orders.isClick || orders.is_load}
+              />
+            )}
+          </>
         ) : null}
+
+        <OrdersMapBottomControls
+          orders={orders}
+          globalFontSize={header.globalFontSize}
+          iconColor={iconColor}
+          activeTypeColor={activeTypeColor}
+        />
       </div>
 
       <OrderConfirmModal

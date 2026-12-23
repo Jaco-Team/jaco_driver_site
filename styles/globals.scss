@@ -65,6 +65,13 @@ body,
   background-color: var(--app-background);
 }
 
+html[data-map-fullscreen='true'],
+html[data-map-fullscreen='true'] body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 body {
   margin: 0px;
   font-family: Roboto, Helvetica, Arial, sans-serif;

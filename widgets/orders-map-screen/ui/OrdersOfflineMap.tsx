@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HomeLocation } from '@/entities/order/model/order.types';
 import {
@@ -41,6 +41,7 @@ interface OrdersOfflineMapProps {
   onOpenOrders: (selection: number | number[]) => void;
   onHomeClick: () => void;
   showCompass?: boolean;
+  children?: ReactNode;
 }
 
 export function OrdersOfflineMap({
@@ -56,6 +57,7 @@ export function OrdersOfflineMap({
   onOpenOrders,
   onHomeClick,
   showCompass = true,
+  children,
 }: OrdersOfflineMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapHandleRef = useRef<OfflineMapHandle | null>(null);
@@ -248,6 +250,8 @@ export function OrdersOfflineMap({
           />
         </div>
       ) : null}
+
+      {children}
     </div>
   );
 }

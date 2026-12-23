@@ -1,4 +1,4 @@
-import type { OrderMapGroup } from '@/entities/order/model/orderMapGroups';
+import { getGroupedMarkerTimes, type OrderMapGroup } from '@/entities/order/model/orderMapGroups';
 
 export type MapBounds = [[number, number], [number, number]];
 
@@ -9,10 +9,29 @@ export interface MapViewport {
   zoom: number;
 }
 
-// Both renderers report Yandex zoom. Reserve space for the zoom slider on the right.
+const SCREEN_EDGE_MARGIN = 10;
+const ZOOM_SLIDER_RIGHT_INSET = 36;
+const MIN_HORIZONTAL_CAPTION_SPACE = 110;
+const RIGHT_PREFERENCE_SLACK = 24;
+
+function estimateGroupedTimesWidth(group: OrderMapGroup): number {
+  const maxChars = getGroupedMarkerTimes(group).reduce(
+    (max, item) => Math.max(max, item.label.length),
+    0
+  );
+  return Math.min(220, Math.max(96, Math.round(40 + maxChars * 6.5)));
+}
+
+// Both renderers report Yandex zoom. Prefer placing grouped times to the right of the
+// counter (like single-order pins), flipping left near the right edge / zoom slider.
 export function positionGroupedTimes(groups: OrderMapGroup[], viewport: MapViewport | null) {
   if (!viewport || !groups.some((group) => group.count > 1)) return groups;
   const [[south, west], [north, east]] = viewport.bounds;
+  const minLat = Math.min(south, north);
+  const maxLat = Math.max(south, north);
+  const minLon = Math.min(west, east);
+  const maxLon = Math.max(west, east);
+  const spanLat = maxLat - minLat;
   const pixelsPerDegree = (256 * 2 ** viewport.zoom) / 360;
   return groups.map((group): OrderMapGroup => {
     if (
@@ -23,13 +42,25 @@ export function positionGroupedTimes(groups: OrderMapGroup[], viewport: MapViewp
       return group;
     }
     const [lat, lon] = group.coordinate;
-    const left = (lon - west) * pixelsPerDegree;
-    const right = (east - lon) * pixelsPerDegree - 56;
-    if (right >= 250 || left < 120) return group;
-    if (left >= 250 || right < 100) return { ...group, labelPosition: 'left' };
+    const neededWidth = estimateGroupedTimesWidth(group);
+    const verticalRatio = spanLat > 0 ? (maxLat - lat) / spanLat : 0.5;
+    const rightInset =
+      verticalRatio >= 0.25 && verticalRatio <= 0.75 ? ZOOM_SLIDER_RIGHT_INSET : SCREEN_EDGE_MARGIN;
+    const left = (lon - minLon) * pixelsPerDegree - SCREEN_EDGE_MARGIN;
+    const right = (maxLon - lon) * pixelsPerDegree - rightInset;
 
-    // On a narrow screen center the caption over the pin, or below it near the top.
-    const nearTop = north - lat < (north - south) * 0.2;
+    if (
+      right >= neededWidth ||
+      (right >= MIN_HORIZONTAL_CAPTION_SPACE && right + RIGHT_PREFERENCE_SLACK >= left)
+    ) {
+      return group;
+    }
+    if (left >= neededWidth || left >= MIN_HORIZONTAL_CAPTION_SPACE) {
+      return { ...group, labelPosition: 'left' };
+    }
+
+    // Reserve above/below only for ultra-narrow viewports where neither side fits.
+    const nearTop = verticalRatio < 0.2;
     const below = group.offsetY ? group.offsetY > 0 : nearTop;
     return { ...group, labelPosition: below ? 'below' : 'above' };
   });
