@@ -67,7 +67,9 @@ body,
 
 html[data-map-fullscreen='true'],
 html[data-map-fullscreen='true'] body {
-  height: 100%;
+  height: 100vh;
+  height: var(--map-viewport-height, 100vh);
+  height: max(100dvh, var(--map-viewport-height, 0px));
   overflow: hidden;
   overscroll-behavior: none;
 }
