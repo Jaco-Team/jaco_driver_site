@@ -755,21 +755,107 @@ export function OrdersMapScreen() {
   const onlineMapReadyTimerRef = useRef<number | null>(null);
   const canResetRecommendationOnUnmountRef = useRef(false);
   const isDarkMap = header.darkTheme;
+  const isOpenMenu = useHeaderStore((state) => Boolean(state.isOpenMenu));
   const activeTypeColor = header.darkTheme ? appDarkSuccessPalette.text : 'green';
   const isOfflineFallback = hasMounted && !isOnline;
 
+  const syncMapViewport = useCallback(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      return;
+    }
+
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo?.(0, 0);
+    }
+
+    const root = document.documentElement;
+    const visualViewport = window.visualViewport;
+    const scale = visualViewport?.scale ?? 1;
+    const isUnscaled = !Number.isFinite(scale) || Math.abs(scale - 1) < 0.02;
+
+    if (isUnscaled) {
+      const vvHeight =
+        visualViewport && Number.isFinite(visualViewport.height) && visualViewport.height > 0
+          ? visualViewport.height
+          : 0;
+      const fallbackHeight =
+        Number.isFinite(window.innerHeight) && window.innerHeight > 0 ? window.innerHeight : 0;
+      const resolvedHeight = Math.round(vvHeight || fallbackHeight);
+      const offsetTop =
+        visualViewport && Number.isFinite(visualViewport.offsetTop)
+          ? Math.max(0, Math.round(visualViewport.offsetTop))
+          : 0;
+
+      if (resolvedHeight > 0) {
+        root.style.setProperty('--map-viewport-height', `${resolvedHeight}px`);
+      }
+      root.style.setProperty('--map-viewport-offset-top', `${offsetTop}px`);
+    } else {
+      root.style.removeProperty('--map-viewport-height');
+      root.style.setProperty('--map-viewport-offset-top', '0px');
+    }
+  }, []);
+
   useEffect(() => {
-    if (typeof document === 'undefined') {
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
       return undefined;
     }
 
-    window.scrollTo?.(0, 0);
-    document.documentElement.dataset.mapFullscreen = 'true';
+    const root = document.documentElement;
+    root.dataset.mapFullscreen = 'true';
+    syncMapViewport();
+
+    let frameId: number | null = null;
+    const scheduleSync = () => {
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        syncMapViewport();
+      });
+    };
+
+    window.addEventListener('resize', scheduleSync);
+    window.addEventListener('orientationchange', scheduleSync);
+    const visualViewport = window.visualViewport;
+    visualViewport?.addEventListener('resize', scheduleSync);
+    visualViewport?.addEventListener('scroll', scheduleSync);
 
     return () => {
-      delete document.documentElement.dataset.mapFullscreen;
+      window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('orientationchange', scheduleSync);
+      visualViewport?.removeEventListener('resize', scheduleSync);
+      visualViewport?.removeEventListener('scroll', scheduleSync);
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+      delete root.dataset.mapFullscreen;
+      root.style.removeProperty('--map-viewport-height');
+      root.style.removeProperty('--map-viewport-offset-top');
     };
-  }, []);
+  }, [syncMapViewport]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || isOpenMenu) {
+      return undefined;
+    }
+
+    syncMapViewport();
+    const fastTimer = window.setTimeout(() => {
+      syncMapViewport();
+      onlineMapInstance?.container?.fitToViewport?.();
+    }, 120);
+    const settleTimer = window.setTimeout(() => {
+      syncMapViewport();
+      onlineMapInstance?.container?.fitToViewport?.();
+    }, 320);
+
+    return () => {
+      window.clearTimeout(fastTimer);
+      window.clearTimeout(settleTimer);
+    };
+  }, [isOpenMenu, onlineMapInstance, syncMapViewport]);
 
   useEffect(() => {
     if (!onlineMapInstance || typeof window === 'undefined') {

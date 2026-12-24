@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     headerState: {
+      isOpenMenu: false,
       globalFontSize: 16,
       theme: 'white',
       mapScale: '1',
@@ -718,6 +719,10 @@ describe('OrdersMapScreen', () => {
     expect(compiledCss).not.toMatch(/\.orders-map-stage__online-map\s*>\s*div\b/);
     expect(compiledCss).toMatch(/\.orders-map-stage__canvas\s*\{[^}]*width:\s*100%/);
     expect(compiledCss).toMatch(/\.orders-map-zoom\s*\{[^}]*right:\s*16px;[^}]*width:\s*44px;/);
+    expect(compiledCss).not.toMatch(/\.orders-map-stage\s*\{[^}]*height:\s*100%;/);
+    expect(compiledCss).toMatch(
+      /\.orders-map-stage\s*\{[^}]*height:\s*max\(100dvh,\s*var\(--map-viewport-height,\s*0px\)\)/
+    );
 
     const { container } = render(<OrdersMapScreen />);
     const mapCanvas = screen.getByTestId('map');
@@ -727,5 +732,61 @@ describe('OrdersMapScreen', () => {
     expect(zoomControl).not.toBeNull();
     expect(zoomControl?.parentElement).toBe(mapCanvas.parentElement);
     expect(zoomControl).not.toHaveClass('orders-map-stage__canvas');
+  });
+
+  it('tracks live visualViewport height after collapsed-toolbar navigation and cleans up root vars', () => {
+    const listeners = new Map<string, Set<() => void>>();
+    const mockVisualViewport = {
+      height: 748,
+      width: 393,
+      offsetTop: 0,
+      scale: 1,
+      addEventListener: vi.fn((type: string, cb: () => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)?.add(cb);
+      }),
+      removeEventListener: vi.fn((type: string, cb: () => void) => {
+        listeners.get(type)?.delete(cb);
+      }),
+    };
+    const originalVisualViewport = window.visualViewport;
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: mockVisualViewport,
+    });
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        callback(0);
+        return 1;
+      });
+
+    try {
+      const { unmount } = render(<OrdersMapScreen />);
+      expect(document.documentElement.style.getPropertyValue('--map-viewport-height')).toBe(
+        '748px'
+      );
+      expect(document.documentElement.style.getPropertyValue('--map-viewport-offset-top')).toBe(
+        '0px'
+      );
+
+      mockVisualViewport.height = 661;
+      act(() => {
+        listeners.get('resize')?.forEach((cb) => cb());
+      });
+      expect(document.documentElement.style.getPropertyValue('--map-viewport-height')).toBe(
+        '661px'
+      );
+
+      unmount();
+      expect(document.documentElement.style.getPropertyValue('--map-viewport-height')).toBe('');
+      expect(document.documentElement.style.getPropertyValue('--map-viewport-offset-top')).toBe('');
+    } finally {
+      rafSpy.mockRestore();
+      Object.defineProperty(window, 'visualViewport', {
+        configurable: true,
+        value: originalVisualViewport,
+      });
+    }
   });
 });
