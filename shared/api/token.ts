@@ -1,4 +1,4 @@
-const AUTH_TOKEN_STORAGE_KEY = 'jaco_driver_auth_token';
+export const AUTH_TOKEN_STORAGE_KEY = 'jaco_driver_auth_token';
 
 let inMemoryToken: string | null = null;
 

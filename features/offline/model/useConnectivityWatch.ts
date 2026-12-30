@@ -35,7 +35,7 @@ export function useConnectivityWatch(): boolean {
     }
 
     void (async () => {
-      const result = await useAuthStore.getState().refreshSession();
+      const result = await useAuthStore.getState().refreshSession('reconnect');
 
       if (result.isAuth !== true && useAuthStore.getState().session.isAuth !== true) {
         return;

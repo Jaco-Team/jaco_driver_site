@@ -6,7 +6,17 @@ import { useSettingsStore } from '@/entities/settings';
 import { clearOfflineCache } from '@/shared/lib/offline/cache';
 import { devLog } from '@/shared/lib/devLog';
 
-export async function logoutAndClearSession(): Promise<void> {
+let signingOut: Promise<void> | null = null;
+
+export function logoutAndClearSession(): Promise<void> {
+  signingOut ??= finishLogout().finally(() => {
+    signingOut = null;
+  });
+  return signingOut;
+}
+
+async function finishLogout(): Promise<void> {
+  useAuthStore.getState().beginLogout();
   try {
     await logoutWeb();
   } catch (error) {

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useRouter } from 'next/navigation';
 
@@ -6,8 +6,10 @@ import Grid from '@mui/material/Grid';
 import CircularProgress from '@mui/material/CircularProgress';
 
 import Meta from '@/components/meta';
-import { exchangeSsoLoginCode, fetchMe } from '@/features/auth/api/auth.api';
-import { useAuthStore } from '@/features/auth/model/auth.store';
+import { exchangeSsoLoginCode } from '@/features/auth/api/auth.api';
+import { checkProfile, failureReason } from '@/features/auth/model/checkProfile';
+import { reportSessionEvent } from '@/features/auth/model/sessionDiagnostics';
+import { startSsoAttempt, useAuthStore } from '@/features/auth/model/auth.store';
 import { getApiErrorInfo } from '@/shared/api/errors';
 import { log } from '@/components/analytics';
 
@@ -16,56 +18,58 @@ import { roboto } from '@/shared/ui/Font';
 export default function AuthCallbackPage() {
   const router = useRouter();
 
+  const callback = useRef<URLSearchParams | null>(null);
   useEffect(() => {
     let cancelled = false;
+    const valid = startSsoAttempt();
+    const current = () => !cancelled && valid();
+    callback.current ??= new URLSearchParams(window.location.search);
+    const params = callback.current;
+    window.history.replaceState({}, '', window.location.pathname);
 
     const finish = async () => {
-      const params = new URLSearchParams(window.location.search);
-      const status = params.get('status');
+      // Не обмениваем одноразовый код в отменённом эффекте StrictMode.
+      if (!current()) return;
       const loginCode = params.get('login_code');
-      const errorCode = params.get('code');
-
-      window.history.replaceState({}, '', window.location.pathname);
-
-      if (status !== 'success' || !loginCode) {
-        log('auth_sso_callback_fail', 'Ошибка SSO авторизации', { code: errorCode || 'unknown' });
-        useAuthStore.getState().setUnauthorized();
-
-        if (!cancelled) {
-          router.replace('/auth?error=sso_failed', { scroll: false });
-        }
-
+      params.delete('login_code');
+      if (params.get('status') !== 'success' || !loginCode) {
+        reportSessionEvent('sso', 'invalid_callback');
+        log('auth_sso_callback_fail', 'Ошибка SSO авторизации');
+        useAuthStore.getState().setUnauthorized('sso');
+        router.replace('/auth?error=sso_failed', { scroll: false });
         return;
       }
 
+      let token: string | undefined;
       try {
-        const token = await exchangeSsoLoginCode(loginCode);
-        const me = await fetchMe();
-
-        if (cancelled) {
-          return;
-        }
-
+        token = await exchangeSsoLoginCode(loginCode);
+        if (!current()) return;
+        const me = await checkProfile('sso_profile', current, token);
+        if (!me || !current()) return;
         useAuthStore.getState().setAuthenticated({ ...me, token });
-        log('auth_sso_callback_success', 'Успешная SSO авторизация');
-        router.replace('/list_orders', { scroll: false });
       } catch (error) {
-        const errorInfo = getApiErrorInfo(error);
-
-        log('auth_sso_callback_fail', 'Ошибка SSO авторизации', {
-          status: errorInfo.status || 'unknown',
-        });
-
-        useAuthStore.getState().setUnauthorized();
-
-        if (!cancelled) {
-          router.replace('/auth?error=sso_failed', { scroll: false });
+        if (!current()) return;
+        const reason = failureReason(error);
+        const { status } = getApiErrorInfo(error);
+        if (!token) reportSessionEvent('sso', reason, status);
+        if (reason === 'temporary' || reason === 'network' || reason === 'rate_limit') {
+          if (token) {
+            useAuthStore.getState().deferLogin(token, 'sso_profile', error);
+            router.replace('/auth', { scroll: false });
+            return;
+          }
+        } else {
+          useAuthStore.getState().setUnauthorized('sso');
         }
+        log('auth_sso_callback_fail', 'Ошибка SSO авторизации', { status: status || 'unknown' });
+        router.replace('/auth?error=sso_failed', { scroll: false });
+        return;
       }
+      log('auth_sso_callback_success', 'Успешная SSO авторизация');
+      router.replace('/list_orders', { scroll: false });
     };
 
-    void finish();
-
+    void Promise.resolve().then(finish);
     return () => {
       cancelled = true;
     };

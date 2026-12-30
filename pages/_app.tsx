@@ -26,7 +26,8 @@ import { ThemeProvider } from '@mui/material/styles';
 import { createAppTheme } from '@/shared/styles/createAppTheme';
 import { devLog } from '@/shared/lib/devLog';
 import YandexMetrika from '@/components/YandexMetrika';
-import { useAuthStore } from '@/features/auth/model/auth.store';
+import { cancelStaleLogin, useAuthStore } from '@/features/auth/model/auth.store';
+import { SessionRecovery } from '@/features/auth/ui/SessionRecovery';
 import { SessionLoading } from '@/features/auth/ui/SessionLoading';
 import { useHeaderStore } from '@/features/header/model/header.store';
 import { resolveYandexMetrikaIds } from '@/shared/lib/yandexMetrikaIds';
@@ -75,6 +76,15 @@ function MyApp(props: MyAppProps) {
     () => useAuthStore.getState().session.isAuth,
     () => 'load' as const
   );
+  const problem = useSyncExternalStore(
+    useAuthStore.subscribe,
+    () => useAuthStore.getState().checkProblem,
+    () => null
+  );
+  const pendingLogin = problem?.stage === 'login_profile' || problem?.stage === 'sso_profile';
+  const recover = pendingLogin
+    ? router.pathname === '/auth' || !isPublicRoute
+    : problem && !isPublicRoute && authStatus === 'load';
   const globalFontSize = useHeaderStore((state) => state.globalFontSize);
   const storedDarkTheme = useHeaderStore((state) => state.darkTheme);
   const darkTheme = cabinetPreview?.theme ? cabinetPreview.theme === 'dark' : storedDarkTheme;
@@ -134,6 +144,11 @@ function MyApp(props: MyAppProps) {
   }, [router.events]);
 
   useEffect(() => {
+    window.addEventListener('storage', cancelStaleLogin);
+    return () => window.removeEventListener('storage', cancelStaleLogin);
+  }, []);
+
+  useEffect(() => {
     if (isPublicRoute || isCabinetQueryPending) {
       return;
     }
@@ -142,7 +157,7 @@ function MyApp(props: MyAppProps) {
       return;
     }
 
-    void useAuthStore.getState().refreshSession();
+    void useAuthStore.getState().refreshSession('startup');
   }, [isCabinetQueryPending, isPublicRoute, router.pathname]);
 
   useEffect(() => {
@@ -220,10 +235,15 @@ function MyApp(props: MyAppProps) {
       <ThemeProvider theme={muiTheme}>
         <CssBaseline enableColorScheme />
         <YandexMetrika ids={YANDEX_METRIKA_IDS} />
-        {isCabinetQueryPending || (authStatus === 'load' && !isPublicRoute) ? (
+        {recover ? (
+          <SessionRecovery fontSize={normalizedGlobalFontSize} />
+        ) : isCabinetQueryPending || (authStatus === 'load' && !isPublicRoute) ? (
           <SessionLoading fontSize={normalizedGlobalFontSize} />
         ) : (
           <Component {...pagePropsWithoutSession} {...cabinetOptions} />
+        )}
+        {problem && !isPublicRoute && authStatus === true && !pendingLogin && (
+          <SessionRecovery compact fontSize={normalizedGlobalFontSize} />
         )}
       </ThemeProvider>
     </AppCacheProvider>

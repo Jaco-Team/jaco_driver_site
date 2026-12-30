@@ -80,6 +80,8 @@ export function useAuthPage(): UseAuthPageResult {
       captchaToken
     );
 
+    if (res.st === 'load') return;
+
     if (res.captcha_required) {
       setCaptchaRequired(true);
     }
