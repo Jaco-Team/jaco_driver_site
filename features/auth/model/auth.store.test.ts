@@ -1,13 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { User } from '@/shared/api/types';
 
-import { useAuthStore } from './auth.store';
+import { cancelStaleLogin, startSsoAttempt, useAuthStore } from './auth.store';
 
 const mocks = vi.hoisted(() => ({
   loginToken: vi.fn(),
   fetchMe: vi.fn(),
   getAuthToken: vi.fn(),
   clearAuthToken: vi.fn(),
+  setAuthToken: vi.fn(),
   setTypeDop: vi.fn(),
   setOrdersState: vi.fn(),
   clearOfflineCache: vi.fn(),
@@ -29,8 +30,9 @@ vi.mock('@/features/auth/api/auth.api', () => ({
 }));
 
 vi.mock('@/shared/api/token', () => ({
+  AUTH_TOKEN_STORAGE_KEY: 'demo-key',
   getAuthToken: mocks.getAuthToken,
-  setAuthToken: vi.fn(),
+  setAuthToken: mocks.setAuthToken,
   clearAuthToken: mocks.clearAuthToken,
 }));
 
@@ -55,6 +57,7 @@ function resetStore() {
     isSessionRefreshing: false,
     loginErr: '',
     authNotice: null,
+    checkProblem: null,
     session: { isAuth: 'load', token: '', user: null },
   });
 }
@@ -109,6 +112,11 @@ function sideEffectCounts() {
 }
 
 describe('auth store', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    useAuthStore.getState().cancelPendingLogin();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     resetStore();
@@ -452,21 +460,201 @@ describe('auth store', () => {
     expect(sideEffectCounts()).toEqual(effectsAfterLogin);
   });
 
-  it('retains the existing current-session server error handling without deleting token/cache', async () => {
-    mocks.getAuthToken.mockReturnValue('token-a');
-    mocks.fetchMe.mockRejectedValueOnce({ response: { status: 500 } });
+  it.each([408, 500, 502, 503, 504])(
+    'preserves a cold session on %s without granting access',
+    async (status) => {
+      vi.useFakeTimers();
+      mocks.getAuthToken.mockReturnValue('token-a');
+      mocks.fetchMe.mockRejectedValue({ response: { status } });
+      const check = useAuthStore.getState().refreshSession('startup');
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(mocks.fetchMe).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await check).toMatchObject({ st: 'load', isAuth: 'load', status });
+      expect(mocks.fetchMe).toHaveBeenCalledTimes(2);
+      expect(useAuthStore.getState().checkProblem?.stage).toBe('startup');
+      expect(mocks.getAuthToken()).toBe('token-a');
+      expect(mocks.clearAuthToken).not.toHaveBeenCalled();
+      expect(mocks.clearOfflineCache).not.toHaveBeenCalled();
+      expect(mocks.markAppOffline).not.toHaveBeenCalled();
+      expect(window.localStorage.getItem('jaco_driver_explicit_unauthorized')).toBeNull();
+      expect(useAuthStore.getState().isSessionRefreshing).toBe(false);
+    }
+  );
 
-    expect(await useAuthStore.getState().refreshSession()).toMatchObject({
-      st: false,
-      isAuth: false,
-      status: 500,
+  it('keeps the existing user and honours server backoff before manual retry', async () => {
+    vi.useFakeTimers();
+    const session = { isAuth: true, token: 'token-a', user: { user_id: 7 } };
+    useAuthStore.setState({ session });
+    mocks.getAuthToken.mockReturnValue(session.token);
+    mocks.fetchMe
+      .mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': '30' } } })
+      .mockResolvedValueOnce({ user_id: 7 });
+    expect(await useAuthStore.getState().refreshSession('reconnect')).toMatchObject({
+      st: 'load',
+      isAuth: true,
     });
-    expect(mocks.getAuthToken()).toBe('token-a');
+    expect(useAuthStore.getState().session).toBe(session);
+    await useAuthStore.getState().retryCheck();
+    await useAuthStore.getState().refreshSession('reconnect');
+    expect(mocks.fetchMe).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30000);
+    await useAuthStore.getState().retryCheck();
+    expect(mocks.fetchMe).toHaveBeenCalledTimes(2);
+    expect(useAuthStore.getState().checkProblem).toBeNull();
+    expect(mocks.clearAuthToken).not.toHaveBeenCalled();
+  });
+
+  it('does not drop the active account on persistent 503', async () => {
+    vi.useFakeTimers();
+    const session = { isAuth: true, token: 'token-a', user: { user_id: 7 } };
+    useAuthStore.setState({ session });
+    mocks.getAuthToken.mockReturnValue(session.token);
+    mocks.fetchMe.mockRejectedValue({ response: { status: 503 } });
+    const check = useAuthStore.getState().refreshSession('reconnect');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await check).toMatchObject({ st: 'load', isAuth: true });
+    expect(useAuthStore.getState().session).toBe(session);
     expect(mocks.clearAuthToken).not.toHaveBeenCalled();
     expect(mocks.clearOfflineCache).not.toHaveBeenCalled();
-    expect(mocks.markAppOffline).not.toHaveBeenCalled();
-    expect(window.localStorage.getItem('jaco_driver_explicit_unauthorized')).toBeNull();
-    expect(useAuthStore.getState().isSessionRefreshing).toBe(false);
+  });
+
+  it('recovers without prompt if the second GET succeeds', async () => {
+    vi.useFakeTimers();
+    mocks.getAuthToken.mockReturnValue('token-a');
+    mocks.fetchMe
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValueOnce({ user_id: 7 });
+    const result = useAuthStore.getState().refreshSession('startup');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await result).toMatchObject({ st: true, user: { user_id: 7 } });
+    expect(useAuthStore.getState().checkProblem).toBeNull();
+  });
+
+  it('ignores a retry after manual logout', async () => {
+    vi.useFakeTimers();
+    mocks.getAuthToken.mockReturnValue('token-a');
+    mocks.fetchMe.mockRejectedValueOnce({ response: { status: 502 } });
+    const result = useAuthStore.getState().refreshSession();
+    await vi.advanceTimersByTimeAsync(100);
+    useAuthStore.getState().setUnauthorized();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await result).toMatchObject({ isAuth: false });
+    expect(mocks.fetchMe).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().checkProblem).toBeNull();
+  });
+
+  it('keeps a candidate private and retries only GET after login', async () => {
+    vi.useFakeTimers();
+    mocks.loginToken.mockResolvedValueOnce({ token: 'pending' });
+    mocks.fetchMe
+      .mockResolvedValueOnce('<html>')
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockResolvedValueOnce({ user_id: 7 });
+    const login = useAuthStore.getState().login('driver', 'demo');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await login).toMatchObject({ st: 'load', isAuth: 'load' });
+    expect(mocks.setAuthToken).not.toHaveBeenCalled();
+    expect(JSON.stringify(useAuthStore.getState())).not.toContain('pending');
+    expect(useAuthStore.getState().checkProblem?.stage).toBe('login_profile');
+    await useAuthStore.getState().retryCheck();
+    expect(mocks.loginToken).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchMe.mock.calls).toEqual([['pending'], ['pending'], ['pending']]);
+    expect(mocks.setAuthToken).toHaveBeenCalledWith('pending');
+    expect(useAuthStore.getState().session.user?.user_id).toBe(7);
+  });
+
+  it('does not replay the password after a timeout', async () => {
+    mocks.loginToken.mockRejectedValueOnce({ code: 'ECONNABORTED', message: 'timeout' });
+    const result = await useAuthStore.getState().login('driver', 'demo');
+    expect(result.st).toBe(false);
+    expect(result.text).toContain('не ответил вовремя');
+    expect(mocks.loginToken).toHaveBeenCalledTimes(1);
+    expect(mocks.clearAuthToken).not.toHaveBeenCalled();
+  });
+
+  it('respects an HTTP-date and stops on a definitive rejection after a temporary failure', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'));
+    mocks.getAuthToken.mockReturnValue('token-a');
+    mocks.fetchMe
+      .mockRejectedValueOnce({
+        response: { status: 503, headers: { 'retry-after': 'Thu, 01 Jan 2026 10:00:30 GMT' } },
+      })
+      .mockRejectedValueOnce({ response: { status: 401 } });
+    await useAuthStore.getState().refreshSession();
+    await vi.advanceTimersByTimeAsync(29000);
+    await useAuthStore.getState().retryCheck();
+    expect(mocks.fetchMe).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    await useAuthStore.getState().retryCheck();
+    expect(useAuthStore.getState().session.isAuth).toBe(false);
+    expect(mocks.clearAuthToken).toHaveBeenCalledOnce();
+    expect(mocks.clearOfflineCache).toHaveBeenCalledOnce();
+  });
+
+  it('does not retry the password or expose server text on POST failure', async () => {
+    mocks.loginToken.mockRejectedValueOnce({
+      response: { status: 500, data: { message: 'Server Error' } },
+    });
+    const result = await useAuthStore.getState().login('driver', 'demo');
+    expect(result.st).toBe(false);
+    expect(result.text).toContain('временно недоступен');
+    expect(mocks.loginToken).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchMe).not.toHaveBeenCalled();
+    expect(mocks.clearAuthToken).not.toHaveBeenCalled();
+  });
+
+  it('does not apply the profile after a deferred login has been cancelled', async () => {
+    const me = deferredUser();
+    useAuthStore.getState().deferLogin('pending', 'sso_profile', {});
+    mocks.fetchMe.mockReturnValueOnce(me.promise);
+    const check = useAuthStore.getState().retryCheck();
+    useAuthStore.getState().cancelPendingLogin();
+    me.resolve({ user_id: 7 });
+    await check;
+    expect(mocks.setAuthToken).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().checkProblem).toBeNull();
+    expect(useAuthStore.getState().session.isAuth).not.toBe(true);
+  });
+
+  it('observes explicit logout in another tab during a retry delay', async () => {
+    mocks.getAuthToken.mockReturnValue('token-a');
+    useAuthStore.setState({ session: { isAuth: true, token: 'token-a', user: { user_id: 7 } } });
+    mocks.fetchMe.mockRejectedValueOnce({
+      response: { status: 429, headers: { 'retry-after': '60' } },
+    });
+    await useAuthStore.getState().refreshSession();
+    localStorage.setItem('jaco_driver_explicit_unauthorized', '1');
+    expect((await useAuthStore.getState().refreshSession('reconnect')).isAuth).toBe(false);
+    expect(mocks.fetchMe).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().checkProblem).toBeNull();
+  });
+
+  it.each(['SSO', 'storage'])('discards deferred login on %s change', async (source) => {
+    const me = deferredUser();
+    useAuthStore.getState().deferLogin('pending', 'sso_profile', {});
+    mocks.fetchMe.mockReturnValueOnce(me.promise);
+    const check = useAuthStore.getState().retryCheck();
+    if (source === 'SSO') startSsoAttempt();
+    else cancelStaleLogin(new StorageEvent('storage', { key: 'demo-key' }));
+    me.resolve({ user_id: 7 });
+    await check;
+    expect(mocks.setAuthToken).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().checkProblem).toBeNull();
+    expect(useAuthStore.getState().isSubmitting).toBe(false);
+  });
+
+  it('invalidates an in-flight check before server logout completes', async () => {
+    const { pending, result } = startPendingRefresh();
+    useAuthStore.getState().beginLogout();
+    pending.resolve({ user_id: 11 });
+    await result;
+    expect(useAuthStore.getState().session.user?.user_id).toBe(7);
+    await useAuthStore.getState().refreshSession();
+    expect(mocks.fetchMe).toHaveBeenCalledTimes(1);
+    useAuthStore.getState().setUnauthorized();
+    expect(useAuthStore.getState().isLoggingOut).toBe(false);
   });
 
   it('authenticates immediately from the saved token without calling /me when offline', async () => {

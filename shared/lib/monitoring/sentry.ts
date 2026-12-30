@@ -134,6 +134,67 @@ export function sanitizeErrorEvent(event: ErrorEvent, hint?: EventHint): ErrorEv
   };
 }
 
+export const SESSION_EVENT = 'driver.session';
+
+const sessionStages = [
+  'startup',
+  'reconnect',
+  'refresh',
+  'login',
+  'login_profile',
+  'sso',
+  'sso_profile',
+  'logout',
+] as const;
+const sessionReasons = [
+  'manual',
+  'no_token',
+  'explicit',
+  'rejected',
+  'temporary',
+  'network',
+  'rate_limit',
+  'failed',
+  'recovered',
+  'invalid_callback',
+] as const;
+export type SessionStage = (typeof sessionStages)[number];
+export type SessionReason = (typeof sessionReasons)[number];
+
+// Validate at both boundaries. Neither storage nor SDK scope tags are trusted.
+export function sessionFields(stage: unknown, reason: unknown, status?: unknown) {
+  const validStage = sessionStages.find((value) => value === stage);
+  const validReason = sessionReasons.find((value) => value === reason);
+  if (!validStage || !validReason) return null;
+  return {
+    stage: validStage,
+    reason: validReason,
+    status:
+      typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599
+        ? status
+        : null,
+  };
+}
+
+export function sanitizeMonitoringEvent(event: ErrorEvent, hint: EventHint): ErrorEvent | null {
+  if (event.logger !== SESSION_EVENT && event.message !== SESSION_EVENT) {
+    return sanitizeErrorEvent(event, hint);
+  }
+  hint.attachments = [];
+  const fields = sessionFields(event.tags?.stage, event.tags?.reason, event.tags?.status);
+  if (!fields) return null;
+  const { stage, reason, status } = fields;
+  return {
+    type: undefined,
+    event_id: event.event_id,
+    timestamp: event.timestamp,
+    level: 'warning',
+    message: SESSION_EVENT,
+    fingerprint: [SESSION_EVENT, stage, reason],
+    tags: { stage, reason, ...(status === null ? {} : { status }) },
+  };
+}
+
 export function errorMonitoringOptions(dsn: string) {
   return {
     dsn,
@@ -172,7 +233,7 @@ export function errorMonitoringOptions(dsn: string) {
     replaysSessionSampleRate: 0,
     replaysOnErrorSampleRate: 0,
     debug: false,
-    beforeSend: sanitizeErrorEvent,
+    beforeSend: sanitizeMonitoringEvent,
     beforeBreadcrumb: sanitizeBreadcrumb,
   } satisfies BrowserOptions;
 }

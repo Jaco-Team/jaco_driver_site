@@ -2,7 +2,7 @@ import { connector } from '@/shared/api/connector';
 import { apiConfig } from '@/shared/api/config';
 import { getApiErrorInfo } from '@/shared/api/errors';
 import { apiRoutes, getSsoLoginUrl } from '@/shared/api/routes';
-import { setAuthToken } from '@/shared/api/token';
+import axios from 'axios';
 import type { ApiResponse, User } from '@/shared/api/types';
 
 interface TokenLoginResponse {
@@ -41,12 +41,16 @@ export async function loginToken(
   const payload = await connector.rest.post<
     TokenLoginResponse,
     { login: string; password: string; device_name: string; captcha_token?: string }
-  >(apiRoutes.auth.tokenLogin, {
-    login: login.trim(),
-    password,
-    device_name: deviceName,
-    ...(captchaToken ? { captcha_token: captchaToken } : {}),
-  });
+  >(
+    apiRoutes.auth.tokenLogin,
+    {
+      login: login.trim(),
+      password,
+      device_name: deviceName,
+      ...(captchaToken ? { captcha_token: captchaToken } : {}),
+    },
+    { timeout: apiConfig.sessionTimeoutMs }
+  );
 
   const token = `${payload?.token ?? ''}`.trim();
 
@@ -54,15 +58,14 @@ export async function loginToken(
     throw new Error('Сервер не вернул токен авторизации.');
   }
 
-  setAuthToken(token);
-
   return toUser(payload, token);
 }
 
 export async function exchangeSsoLoginCode(loginCode: string): Promise<string> {
   const payload = await connector.rest.post<{ token?: string }, { login_code: string }>(
     apiRoutes.auth.ssoExchange,
-    { login_code: loginCode }
+    { login_code: loginCode },
+    { timeout: apiConfig.sessionTimeoutMs }
   );
 
   const token = `${payload?.token ?? ''}`.trim();
@@ -71,17 +74,32 @@ export async function exchangeSsoLoginCode(loginCode: string): Promise<string> {
     throw new Error('Сервер не вернул токен авторизации. ');
   }
 
-  setAuthToken(token);
-
   return token;
 }
 
-export const fetchMe = async (): Promise<User> =>
-  connector.rest.get<User>(apiRoutes.auth.me, { timeout: apiConfig.sessionTimeoutMs });
+// Новый токен не должен попасть в хранилище и обычные запросы до подтверждения профиля.
+export async function fetchMe(candidate?: string): Promise<User> {
+  const timeout = apiConfig.sessionTimeoutMs;
+  if (candidate === undefined) return connector.rest.get<User>(apiRoutes.auth.me, { timeout });
+  const { data } = await axios.get<User>(apiRoutes.auth.me, {
+    baseURL: apiConfig.apiBaseUrl,
+    timeout,
+    withCredentials: false,
+    withXSRFToken: false,
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json',
+      Authorization: `Bearer ${candidate}`,
+    },
+  });
+  return data;
+}
 
 export async function logoutWeb(): Promise<void> {
   try {
-    await connector.rest.post(apiRoutes.auth.logout);
+    await connector.rest.post(apiRoutes.auth.logout, undefined, {
+      timeout: apiConfig.sessionTimeoutMs,
+    });
   } catch (error) {
     const info = getApiErrorInfo(error);
 

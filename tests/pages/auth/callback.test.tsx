@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { StrictMode } from 'react';
 import type React from 'react';
 
 import AuthCallbackPage from '@/pages/auth/callback';
@@ -11,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   log: vi.fn(),
   setAuthenticated: vi.fn(),
   setUnauthorized: vi.fn(),
-  getApiErrorInfo: vi.fn((_error?: unknown) => ({ status: 500 })),
+  deferLogin: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -33,12 +34,8 @@ vi.mock('@/components/meta', () => ({
 }));
 
 vi.mock('@/features/auth/api/auth.api', () => ({
-  fetchMe: () => mocks.fetchMe(),
+  fetchMe: (token: string) => mocks.fetchMe(token),
   exchangeSsoLoginCode: (loginCode: string) => mocks.exchangeSsoLoginCode(loginCode),
-}));
-
-vi.mock('@/shared/api/errors', () => ({
-  getApiErrorInfo: (error: unknown) => mocks.getApiErrorInfo(error),
 }));
 
 vi.mock('@/components/analytics', () => ({
@@ -46,8 +43,10 @@ vi.mock('@/components/analytics', () => ({
 }));
 
 vi.mock('@/features/auth/model/auth.store', () => ({
+  startSsoAttempt: () => () => true,
   useAuthStore: {
     getState: () => ({
+      deferLogin: mocks.deferLogin,
       setAuthenticated: (payload: unknown) => mocks.setAuthenticated(payload),
       setUnauthorized: () => mocks.setUnauthorized(),
     }),
@@ -66,7 +65,7 @@ describe('AuthCallbackPage', () => {
     mocks.log.mockClear();
     mocks.setAuthenticated.mockClear();
     mocks.setUnauthorized.mockClear();
-    mocks.getApiErrorInfo.mockClear();
+    mocks.deferLogin.mockClear();
     window.localStorage.clear();
     window.history.pushState({}, '', '/auth/callback');
   });
@@ -91,6 +90,7 @@ describe('AuthCallbackPage', () => {
     );
     expect(mocks.exchangeSsoLoginCode).toHaveBeenCalledWith('one-time-code');
     expect(window.location.search).toBe('');
+    expect(JSON.stringify(window.history.state)).not.toContain('login_code');
     expect(mocks.replace).toHaveBeenCalledWith('/list_orders', { scroll: false });
   });
 
@@ -116,12 +116,51 @@ describe('AuthCallbackPage', () => {
 
   it('marks session unauthorized and redirects when profile request fails', async () => {
     mocks.exchangeSsoLoginCode.mockResolvedValueOnce('sso-token');
-    mocks.fetchMe.mockRejectedValueOnce(new Error('fail'));
+    mocks.fetchMe.mockRejectedValueOnce({ response: { status: 401 } });
     window.history.pushState({}, '', '/auth/callback?status=success&login_code=one-time-code');
 
     render(<AuthCallbackPage />);
 
     await waitFor(() => expect(mocks.setUnauthorized).toHaveBeenCalled());
     expect(mocks.replace).toHaveBeenCalledWith('/auth?error=sso_failed', { scroll: false });
+  });
+  it('defers profile verification without replaying the SSO exchange', async () => {
+    const error = { response: { status: 503, headers: { 'retry-after': '20' } } };
+    mocks.exchangeSsoLoginCode.mockResolvedValueOnce('candidate');
+    mocks.fetchMe.mockRejectedValueOnce(error);
+    window.history.pushState(
+      { as: '?login_code=demo' },
+      '',
+      '/auth/callback?status=success&login_code=demo'
+    );
+    render(
+      <StrictMode>
+        <AuthCallbackPage />
+      </StrictMode>
+    );
+    await waitFor(() =>
+      expect(mocks.deferLogin).toHaveBeenCalledWith('candidate', 'sso_profile', error)
+    );
+    expect(mocks.exchangeSsoLoginCode).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchMe).toHaveBeenCalledWith('candidate');
+    expect(mocks.setUnauthorized).not.toHaveBeenCalled();
+    expect(mocks.setAuthenticated).not.toHaveBeenCalled();
+    expect(mocks.replace).toHaveBeenCalledWith('/auth', { scroll: false });
+    expect(window.location.search).toBe('');
+    expect(JSON.stringify(window.history.state)).not.toContain('login_code');
+  });
+
+  it('does not log out an existing session on a temporary SSO exchange error', async () => {
+    mocks.exchangeSsoLoginCode.mockRejectedValueOnce({ response: { status: 502 } });
+    window.history.pushState(
+      { as: '?login_code=demo' },
+      '',
+      '/auth/callback?status=success&login_code=demo'
+    );
+    render(<AuthCallbackPage />);
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalled());
+    expect(mocks.exchangeSsoLoginCode).toHaveBeenCalledTimes(1);
+    expect(mocks.setUnauthorized).not.toHaveBeenCalled();
+    expect(mocks.fetchMe).not.toHaveBeenCalled();
   });
 });

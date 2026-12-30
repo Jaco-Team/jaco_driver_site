@@ -65,8 +65,16 @@ export function getAuthErrorMessage(
 ): string {
   const info = getApiErrorInfo(error);
 
+  if (['ECONNABORTED', 'ETIMEDOUT'].includes((error as AxiosError)?.code ?? '')) {
+    return 'Сервер не ответил вовремя. Попробуйте ещё раз.';
+  }
+
   if (info.isNetwork) {
     return 'Не удалось подключиться к серверу.';
+  }
+
+  if (info.status === 408 || (info.status !== null && info.status >= 500 && info.status < 600)) {
+    return 'Сервис временно недоступен. Попробуйте ещё раз чуть позже.';
   }
 
   if (info.status === 401) {
@@ -107,7 +115,11 @@ export function getAuthSecurityState(error: unknown): {
   const data = axiosError?.response?.data;
   const record = isRecord(data) ? data : null;
   const captchaRequired = record?.captcha_required;
-  const headerRetryAfter = Number(axiosError?.response?.headers?.['retry-after'] ?? 0);
+  const header = axiosError?.response?.headers?.['retry-after'];
+  const headerRetryAfter =
+    typeof header === 'string' && !Number.isFinite(Number(header))
+      ? (Date.parse(header) - Date.now()) / 1000
+      : Number(header ?? 0);
   const payloadRetryAfter = Number(record?.retry_after ?? 0);
   const retryAfter = Math.max(
     0,
